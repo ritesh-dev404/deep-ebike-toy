@@ -170,9 +170,10 @@ export class PdfService {
 
     data.items.forEach((item, index) => {
       const isEven = index % 2 === 0;
-      let lineItemHeight = 18;
+      doc.font('Helvetica-Bold').fontSize(7.5);
+      const nameHeight = doc.heightOfString(item.productName || '', { width: 165 });
       const serials = item.serialNumbers && item.serialNumbers.length > 0 ? item.serialNumbers : [];
-      if (serials.length > 0) lineItemHeight += 10;
+      const lineItemHeight = Math.max(18, Math.ceil(nameHeight) + 6 + (serials.length > 0 ? 10 : 0));
 
       // Paginate cleanly when items exceed single page height (e.g. 50 or 100 items)
       if (currentY + lineItemHeight > maxItemsY) {
@@ -195,7 +196,7 @@ export class PdfService {
 
       if (serials.length > 0) {
         doc.fillColor('#EA580C').fontSize(6.5).font('Helvetica');
-        doc.text(`Chassis/Serial: ${serials.join(', ')}`, 58, currentY + 10, { width: 165 });
+        doc.text(`Chassis/Serial: ${serials.join(', ')}`, 58, currentY + Math.max(10, Math.ceil(nameHeight) + 1), { width: 165 });
         doc.fillColor('#1E293B').fontSize(7.5);
       }
 
@@ -287,39 +288,22 @@ export class PdfService {
     doc.text('GRAND TOTAL', 315, subY + 3);
     doc.text(`₹ ${data.grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, 445, subY + 3, { align: 'right', width: 115 });
 
-    // 8. Terms & Conditions and Payment Details
+    // 8. Terms & Conditions (Full width; Payment Details box removed)
     const bottomSectionY = summaryTop + 104;
 
-    // Left: Terms & Conditions Box
-    doc.rect(25, bottomSectionY, 275, 14).fill(navyColor);
+    doc.rect(25, bottomSectionY, 545, 14).fill(navyColor);
     doc.fillColor('#FFFFFF').fontSize(7.5).font('Helvetica-Bold').text('Terms & Conditions :', 35, bottomSectionY + 3);
 
-    doc.rect(25, bottomSectionY + 14, 275, 68).fill(lightBg).strokeColor(borderColor).stroke();
+    doc.rect(25, bottomSectionY + 14, 545, 48).fill(lightBg).strokeColor(borderColor).stroke();
     doc.font('Helvetica').fontSize(6.5).fillColor('#334155');
-    doc.text('• Goods once sold will not be taken back or exchanged.', 32, bottomSectionY + 20);
-    doc.text("• Warranty as per manufacturer's policy.", 32, bottomSectionY + 31);
-    doc.text('• Physical damage / misused products are not covered under warranty.', 32, bottomSectionY + 42);
-    doc.text('• All disputes are subject to Morshi jurisdiction only.', 32, bottomSectionY + 53);
-    doc.text('• Please keep the invoice for future service and warranty claims.', 32, bottomSectionY + 64);
-
-    // Right: Payment Details Box
-    doc.rect(305, bottomSectionY, 265, 14).fill(navyColor);
-    doc.fillColor('#FFFFFF').fontSize(7.5).font('Helvetica-Bold').text('Payment Details', 315, bottomSectionY + 3);
-
-    doc.rect(305, bottomSectionY + 14, 265, 68).fill(lightBg).strokeColor(borderColor).stroke();
-    doc.font('Helvetica').fontSize(7).fillColor('#334155');
-    doc.text('UPI ID   : deepebiketoy@upi', 315, bottomSectionY + 22);
-    doc.text('Bank     : State Bank of India (SBI)', 315, bottomSectionY + 34);
-    doc.text('A/c No.  : 123456789012', 315, bottomSectionY + 46);
-    doc.text('IFSC     : SBIN0001234', 315, bottomSectionY + 58);
-
-    doc.rect(495, bottomSectionY + 20, 58, 48).fill('#FFFFFF').strokeColor(borderColor).stroke();
-    doc.fillColor(navyColor).fontSize(6).font('Helvetica-Bold').text('UPI QR', 495, bottomSectionY + 34, { align: 'center', width: 58 });
-    doc.rect(500, bottomSectionY + 54, 48, 10).fill(navyColor);
-    doc.fillColor('#FFFFFF').fontSize(5.5).font('Helvetica-Bold').text('Scan & Pay', 500, bottomSectionY + 56, { align: 'center', width: 48 });
+    doc.text('• Goods once sold will not be taken back or exchanged.', 35, bottomSectionY + 20, { width: 255 });
+    doc.text("• Warranty as per manufacturer's policy.", 300, bottomSectionY + 20, { width: 255 });
+    doc.text('• Physical damage / misused products are not covered under warranty.', 35, bottomSectionY + 32, { width: 255 });
+    doc.text('• All disputes are subject to Morshi jurisdiction only.', 300, bottomSectionY + 32, { width: 255 });
+    doc.text('• Please keep the invoice for future service and warranty claims.', 35, bottomSectionY + 44, { width: 520 });
 
     // 9. Signatures & Thank You Section (3-Column Layout: Blank spaces + Thin black lines)
-    const sigY = bottomSectionY + 84;
+    const sigY = bottomSectionY + 72;
 
     // Left: Customer Signature (Blank 25-30mm space + Line + Label)
     doc.moveTo(45, sigY + 36).lineTo(175, sigY + 36).lineWidth(0.8).strokeColor('#0F172A').stroke();

@@ -6,7 +6,6 @@ import {
   BOTTOM_BANNER_BASE64 as BOTTOM_BANNER_IMG,
   SCOOTERS_BASE64 as SCOOTERS_IMG,
   TOYS_BASE64 as TOYS_IMG,
-  QR_CODE_BASE64 as QR_CODE_IMG,
   THANK_YOU_BASE64 as THANK_YOU_IMG,
 } from './invoiceAssets';
 import {
@@ -15,7 +14,6 @@ import {
   Zap,
   Headphones,
   CheckCircle2,
-  CreditCard,
   FileText,
   User,
 } from 'lucide-react';
@@ -58,15 +56,23 @@ export const A4Invoice: React.FC<A4InvoiceProps> = ({ sale }) => {
     taxableAmount > 0 ? Math.round((taxAmount / taxableAmount) * 100) : 5;
   const halfGst = avgGst / 2;
 
+  // Adaptive print layout controls: keep 1-14 product invoices (including 12-item ₹4,82,700)
+  // cleanly inside 1 A4 sheet (210x297mm, 6mm margins = 285mm usable height) without blank pages
+  // or clipped footers; allow 15+ item bills to flow cleanly onto additional A4 pages.
+  const itemCount = sale.items?.length || 0;
+  const isCompactPrint = itemCount >= 7 && itemCount <= 14;
+  const isSinglePagePrint = itemCount <= 14;
+
   return (
     <div
       id="printable-a4-invoice"
-      className="bg-white text-slate-900 font-sans mx-auto shadow-2xl border border-slate-300 print:shadow-none print:border-none print:m-0 w-full max-w-[210mm] text-[10px] leading-tight select-none flex flex-col justify-between"
+      className={`bg-white text-slate-900 font-sans mx-auto shadow-2xl border border-slate-300 print:shadow-none print:border print:border-slate-300 print:m-0 w-full max-w-[210mm] min-h-[296mm] ${
+        isSinglePagePrint ? 'print:min-h-[278mm]' : 'print:min-h-0'
+      } text-[10px] leading-tight select-none flex flex-col justify-between`}
       style={{
         boxSizing: 'border-box',
         WebkitPrintColorAdjust: 'exact',
         printColorAdjust: 'exact',
-        minHeight: '296mm',
       }}
     >
       <div>
@@ -89,7 +95,7 @@ export const A4Invoice: React.FC<A4InvoiceProps> = ({ sale }) => {
           </div>
         </div>
 
-        <div className="px-4 pt-1.5 pb-1 space-y-2">
+        <div className={`px-4 pt-1.5 pb-1 ${isCompactPrint ? 'space-y-2 print:space-y-1 print:px-3' : 'space-y-2'}`}>
           {/* 2. HERO VISUAL SECTION: SCOOTERS | TAX INVOICE | TOYS */}
           <div className="grid grid-cols-12 items-center gap-1">
             {/* Left: Electric Scooters */}
@@ -97,7 +103,7 @@ export const A4Invoice: React.FC<A4InvoiceProps> = ({ sale }) => {
               <img
                 src={SCOOTERS_IMG}
                 alt="Electric Scooters"
-                className="h-20 object-contain"
+                className={`${isCompactPrint ? 'h-20 print:h-14' : 'h-20'} object-contain`}
               />
             </div>
 
@@ -132,7 +138,7 @@ export const A4Invoice: React.FC<A4InvoiceProps> = ({ sale }) => {
               <img
                 src={TOYS_IMG}
                 alt="Kids Toys"
-                className="h-18 object-contain"
+                className={`${isCompactPrint ? 'h-18 print:h-14' : 'h-18'} object-contain`}
               />
             </div>
           </div>
@@ -240,12 +246,14 @@ export const A4Invoice: React.FC<A4InvoiceProps> = ({ sale }) => {
                       ? JSON.parse(item.serialNumbersJson)
                       : [];
 
+                    const cellPy = isCompactPrint ? 'py-1 print:py-0.5' : 'py-1';
+
                     return (
                       <tr key={idx} className="hover:bg-slate-50/60">
-                        <td className="py-1 px-1 text-center font-bold border-r border-slate-300">
+                        <td className={`${cellPy} px-1 text-center font-bold border-r border-slate-300`}>
                           {idx + 1}
                         </td>
-                        <td className="py-1 px-2 text-left border-r border-slate-300">
+                        <td className={`${cellPy} px-2 text-left border-r border-slate-300`}>
                           <div className="font-bold text-slate-900">{item.productName}</div>
                           {serials.length > 0 ? (
                             <div className="text-[8.5px] text-orange-600 font-semibold">
@@ -257,13 +265,13 @@ export const A4Invoice: React.FC<A4InvoiceProps> = ({ sale }) => {
                             </div>
                           )}
                         </td>
-                        <td className="py-1 px-1 text-center border-r border-slate-300 font-mono text-slate-600">
+                        <td className={`${cellPy} px-1 text-center border-r border-slate-300 font-mono text-slate-600`}>
                           {item.hsnCode || (item.gstRate === 5 ? '871160' : item.gstRate === 12 ? '950300' : '851290')}
                         </td>
-                        <td className="py-1 px-1.5 text-right border-r border-slate-300 font-semibold font-mono">
+                        <td className={`${cellPy} px-1.5 text-right border-r border-slate-300 font-semibold font-mono`}>
                           <div>{formatInr(item.unitPrice)}</div>
                         </td>
-                        <td className="py-1 px-1.5 text-right border-r border-slate-300 font-mono text-amber-700">
+                        <td className={`${cellPy} px-1.5 text-right border-r border-slate-300 font-mono text-amber-700`}>
                           <div>{formatInr(item.taxAmount)}</div>
                           {item.quantity > 1 && (
                             <div className="text-[8px] text-slate-400 font-normal">
@@ -271,10 +279,10 @@ export const A4Invoice: React.FC<A4InvoiceProps> = ({ sale }) => {
                             </div>
                           )}
                         </td>
-                        <td className="py-1 px-1 text-center font-bold border-r border-slate-300">
+                        <td className={`${cellPy} px-1 text-center font-bold border-r border-slate-300`}>
                           {item.quantity}
                         </td>
-                        <td className="py-1 px-2 text-right font-black text-slate-900 font-mono">
+                        <td className={`${cellPy} px-2 text-right font-black text-slate-900 font-mono`}>
                           {formatInr(item.totalPrice)}
                         </td>
                       </tr>
@@ -292,29 +300,29 @@ export const A4Invoice: React.FC<A4InvoiceProps> = ({ sale }) => {
           </div>
 
           {/* 6. FOUR FEATURE BADGES */}
-          <div className="grid grid-cols-4 gap-2">
-            <div className="border border-slate-300 rounded-lg p-1.5 text-center bg-white shadow-xs space-y-0.5">
+          <div className="grid grid-cols-4 gap-2 invoice-footer-block">
+            <div className={`border border-slate-300 rounded-lg ${isCompactPrint ? 'p-1.5 print:p-1' : 'p-1.5'} text-center bg-white shadow-xs space-y-0.5`}>
               <div className="flex justify-center text-[#E5A823]">
                 <ShieldCheck className="w-4 h-4 fill-[#E5A823]/20" />
               </div>
               <div className="font-bold text-[9px] text-slate-900 leading-none">Warranty Available</div>
             </div>
 
-            <div className="border border-slate-300 rounded-lg p-1.5 text-center bg-white shadow-xs space-y-0.5">
+            <div className={`border border-slate-300 rounded-lg ${isCompactPrint ? 'p-1.5 print:p-1' : 'p-1.5'} text-center bg-white shadow-xs space-y-0.5`}>
               <div className="flex justify-center text-[#E5A823]">
                 <Wrench className="w-4 h-4 fill-[#E5A823]/20" />
               </div>
               <div className="font-bold text-[9px] text-slate-900 leading-none">After-Sales Support</div>
             </div>
 
-            <div className="border border-slate-300 rounded-lg p-1.5 text-center bg-white shadow-xs space-y-0.5">
+            <div className={`border border-slate-300 rounded-lg ${isCompactPrint ? 'p-1.5 print:p-1' : 'p-1.5'} text-center bg-white shadow-xs space-y-0.5`}>
               <div className="flex justify-center text-[#E5A823]">
                 <Zap className="w-4 h-4 fill-[#E5A823]" />
               </div>
               <div className="font-bold text-[9px] text-slate-900 leading-none">Genuine Accessories</div>
             </div>
 
-            <div className="border border-slate-300 rounded-lg p-1.5 text-center bg-white shadow-xs space-y-0.5">
+            <div className={`border border-slate-300 rounded-lg ${isCompactPrint ? 'p-1.5 print:p-1' : 'p-1.5'} text-center bg-white shadow-xs space-y-0.5`}>
               <div className="flex justify-center text-[#E5A823]">
                 <Headphones className="w-4 h-4 fill-[#E5A823]/20" />
               </div>
@@ -323,7 +331,7 @@ export const A4Invoice: React.FC<A4InvoiceProps> = ({ sale }) => {
           </div>
 
           {/* 7. AMOUNT IN WORDS & TOTALS BREAKDOWN */}
-          <div className="grid grid-cols-12 gap-2.5 items-stretch">
+          <div className="grid grid-cols-12 gap-2.5 items-stretch invoice-footer-block">
             {/* Left Column: Amount in Words */}
             <div className="col-span-6 bg-[#FDF6E2] border border-[#FDE68A] rounded-lg p-2.5 flex items-start gap-2 shadow-xs">
               {/* Golden Rupee Icon Coin */}
@@ -384,16 +392,15 @@ export const A4Invoice: React.FC<A4InvoiceProps> = ({ sale }) => {
             </div>
           </div>
 
-          {/* 8. TERMS & CONDITIONS AND PAYMENT DETAILS */}
-          <div className="grid grid-cols-2 gap-2.5 items-stretch">
-            {/* Left: Terms & Conditions */}
+          {/* 8. TERMS & CONDITIONS (FULL WIDTH, PAYMENT DETAILS BOX REMOVED) */}
+          <div className="w-full invoice-footer-block">
             <div className="border border-slate-300 rounded-lg overflow-hidden bg-white shadow-xs flex flex-col justify-between">
               <div>
                 <div className="bg-[#082C50] text-white px-2.5 py-0.5 flex items-center gap-1.5 text-[10px] font-bold">
                   <FileText className="w-3 h-3" />
                   <span>Terms & Conditions :</span>
                 </div>
-                <div className="p-1.5 space-y-0.5 text-[9px] text-slate-700">
+                <div className="p-2 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5 text-[9px] text-slate-700">
                   <div className="flex items-start gap-1">
                     <CheckCircle2 className="w-2.5 h-2.5 text-slate-900 shrink-0 mt-0.5" />
                     <span>Goods once sold will not be taken back or exchanged.</span>
@@ -410,58 +417,9 @@ export const A4Invoice: React.FC<A4InvoiceProps> = ({ sale }) => {
                     <CheckCircle2 className="w-2.5 h-2.5 text-slate-900 shrink-0 mt-0.5" />
                     <span>All disputes are subject to Morshi jurisdiction only.</span>
                   </div>
-                  <div className="flex items-start gap-1">
+                  <div className="flex items-start gap-1 sm:col-span-2">
                     <CheckCircle2 className="w-2.5 h-2.5 text-slate-900 shrink-0 mt-0.5" />
                     <span>Please keep the invoice for future service and warranty claims.</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Right: Payment Details & QR Code */}
-            <div className="border border-slate-300 rounded-lg overflow-hidden bg-white shadow-xs flex flex-col justify-between">
-              <div>
-                <div className="bg-[#082C50] text-white px-2.5 py-0.5 flex items-center gap-1.5 text-[10px] font-bold">
-                  <CreditCard className="w-3 h-3" />
-                  <span>Payment Details</span>
-                </div>
-                <div className="p-1.5 flex items-center justify-between gap-1.5">
-                  {/* Bank / UPI Text */}
-                  <div className="space-y-0.5 text-[9px]">
-                    <div className="flex">
-                      <span className="w-13 text-slate-600 font-semibold">UPI ID</span>
-                      <span className="text-slate-500 mr-1">:</span>
-                      <span className="font-bold text-slate-900">deepebiketoy@upi</span>
-                    </div>
-                    <div className="flex">
-                      <span className="w-13 text-slate-600 font-semibold">Bank</span>
-                      <span className="text-slate-500 mr-1">:</span>
-                      <span className="font-semibold text-slate-900">State Bank of India (SBI)</span>
-                    </div>
-                    <div className="flex">
-                      <span className="w-13 text-slate-600 font-semibold">A/c No.</span>
-                      <span className="text-slate-500 mr-1">:</span>
-                      <span className="font-mono font-bold text-slate-900">123456789012</span>
-                    </div>
-                    <div className="flex">
-                      <span className="w-13 text-slate-600 font-semibold">IFSC</span>
-                      <span className="text-slate-500 mr-1">:</span>
-                      <span className="font-mono font-bold text-slate-900">SBIN0001234</span>
-                    </div>
-                  </div>
-
-                  {/* QR Code & Scan & Pay */}
-                  <div className="flex flex-col items-center">
-                    <div className="border border-slate-400 p-0.5 rounded bg-white shadow-xs">
-                      <img
-                        src={QR_CODE_IMG}
-                        alt="UPI Scan & Pay QR Code"
-                        className="w-12 h-12 object-contain"
-                      />
-                    </div>
-                    <div className="bg-[#082C50] text-white text-[8px] font-bold px-2 py-0.5 rounded-full mt-0.5">
-                      Scan & Pay
-                    </div>
                   </div>
                 </div>
               </div>
@@ -469,11 +427,11 @@ export const A4Invoice: React.FC<A4InvoiceProps> = ({ sale }) => {
           </div>
 
           {/* 9. SIGNATURES & THANK YOU (EXACT 3-COLUMN CSS GRID - BLANK SIGNATURE SPACES) */}
-          <div className="grid grid-cols-12 items-end pt-3 pb-2 text-center">
+          <div className={`grid grid-cols-12 items-end ${isCompactPrint ? 'pt-3 pb-2 print:pt-1.5 print:pb-1' : 'pt-3 pb-2'} text-center invoice-footer-block`}>
             {/* Left Column: Customer Signature (Blank 25-30mm White Space + Line + Text) */}
             <div className="col-span-4 flex flex-col items-center justify-end">
               {/* 25-30mm blank white space for handwritten customer signature */}
-              <div className="h-16 w-full bg-white" />
+              <div className={`${isCompactPrint ? 'h-16 print:h-10' : 'h-16'} w-full bg-white`} />
               {/* Thin black signature line */}
               <div className="w-44 border-t border-slate-900 mx-auto" />
               {/* Customer Signature text below */}
@@ -487,14 +445,14 @@ export const A4Invoice: React.FC<A4InvoiceProps> = ({ sale }) => {
               <img
                 src={THANK_YOU_IMG}
                 alt="Thank You for Shopping with DEEP E-BIKE & TOY"
-                className="h-16 w-auto object-contain mx-auto"
+                className={`${isCompactPrint ? 'h-16 print:h-12' : 'h-16'} w-auto object-contain mx-auto`}
               />
             </div>
 
             {/* Right Column: Authorized Signature (Blank 25-30mm White Space + Line + Text) */}
             <div className="col-span-4 flex flex-col items-center justify-end">
               {/* 25-30mm blank white space for handwritten authorized signature */}
-              <div className="h-16 w-full bg-white" />
+              <div className={`${isCompactPrint ? 'h-16 print:h-10' : 'h-16'} w-full bg-white`} />
               {/* Thin black signature line */}
               <div className="w-44 border-t border-slate-900 mx-auto" />
               {/* Authorized Signature text below */}

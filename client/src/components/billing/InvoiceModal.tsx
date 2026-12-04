@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Sale } from '../../types';
 import api from '../../api/client';
 import { Modal } from '../common/Modal';
@@ -59,6 +60,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   };
 
   return (
+    <>
     <Modal
       isOpen={isOpen}
       onClose={onClose}
@@ -186,5 +188,14 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
         </div>
       </div>
     </Modal>
+
+    {typeof document !== 'undefined' &&
+      createPortal(
+        <div className="hidden print:block print-invoice-portal">
+          {format === 'a4' ? <A4Invoice sale={sale} /> : <ThermalReceipt sale={sale} />}
+        </div>,
+        document.body
+      )}
+    </>
   );
 };

@@ -49,12 +49,13 @@ export const A4Invoice: React.FC<A4InvoiceProps> = ({ sale }) => {
   const grandTotal = sale.grandTotal || 0;
   const taxAmount = sale.taxAmount || 0;
   const halfTax = taxAmount / 2;
-  const taxableAmount = Math.max(0, grandTotal - taxAmount);
-  const subtotal = taxableAmount + totalDiscount;
+  const taxableAmount = sale.subtotal ? Math.max(0, sale.subtotal - totalDiscount) : Math.max(0, grandTotal - taxAmount);
+  const subtotal = sale.subtotal || (taxableAmount + totalDiscount);
+  const isInterState = Boolean(sale.notes?.includes('[INTER_STATE]') || (sale as any).isInterState);
 
   // Compute average or dominant CGST/SGST percentage
   const avgGst =
-    taxableAmount > 0 ? Math.round((taxAmount / taxableAmount) * 100) : 12;
+    taxableAmount > 0 ? Math.round((taxAmount / taxableAmount) * 100) : 5;
   const halfGst = avgGst / 2;
 
   return (
@@ -225,13 +226,11 @@ export const A4Invoice: React.FC<A4InvoiceProps> = ({ sale }) => {
                 <tr className="bg-[#082C50] text-white font-bold text-center border-b border-slate-300">
                   <th className="py-1.5 px-1 border-r border-slate-600/50 w-7">Sr.<br />No.</th>
                   <th className="py-1.5 px-2 text-left border-r border-slate-600/50">Product / Description</th>
-                  <th className="py-1.5 px-1 border-r border-slate-600/50 w-22">Model / Variant</th>
                   <th className="py-1.5 px-1 border-r border-slate-600/50 w-16">HSN /<br />SAC</th>
-                  <th className="py-1.5 px-1 border-r border-slate-600/50 w-9">Qty</th>
-                  <th className="py-1.5 px-1.5 text-right border-r border-slate-600/50 w-20">Unit Price<br />(₹)</th>
-                  <th className="py-1.5 px-1.5 text-right border-r border-slate-600/50 w-16">Discount<br />(₹)</th>
-                  <th className="py-1.5 px-1 border-r border-slate-600/50 w-12">GST<br />(%)</th>
-                  <th className="py-1.5 px-2 text-right w-22">Total Amount<br />(₹)</th>
+                  <th className="py-1.5 px-1.5 text-right border-r border-slate-600/50 w-24">Base Price<br />(₹)</th>
+                  <th className="py-1.5 px-1.5 text-right border-r border-slate-600/50 w-24">GST Amount<br />(₹)</th>
+                  <th className="py-1.5 px-1 border-r border-slate-600/50 w-10">Qty</th>
+                  <th className="py-1.5 px-2 text-right w-24">Total Amount<br />(₹)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-300 text-slate-800">
@@ -258,25 +257,24 @@ export const A4Invoice: React.FC<A4InvoiceProps> = ({ sale }) => {
                             </div>
                           )}
                         </td>
-                        <td className="py-1 px-1 text-center border-r border-slate-300 font-semibold text-slate-700">
-                          {item.product?.modelNumber || item.product?.brand || 'Standard'}
-                        </td>
                         <td className="py-1 px-1 text-center border-r border-slate-300 font-mono text-slate-600">
                           {item.hsnCode || (item.gstRate === 5 ? '871160' : item.gstRate === 12 ? '950300' : '851290')}
+                        </td>
+                        <td className="py-1 px-1.5 text-right border-r border-slate-300 font-semibold font-mono">
+                          <div>{formatInr(item.unitPrice)}</div>
+                        </td>
+                        <td className="py-1 px-1.5 text-right border-r border-slate-300 font-mono text-amber-700">
+                          <div>{formatInr(item.taxAmount)}</div>
+                          {item.quantity > 1 && (
+                            <div className="text-[8px] text-slate-400 font-normal">
+                              ₹ {formatInr(item.taxAmount / item.quantity)}/u
+                            </div>
+                          )}
                         </td>
                         <td className="py-1 px-1 text-center font-bold border-r border-slate-300">
                           {item.quantity}
                         </td>
-                        <td className="py-1 px-1.5 text-right border-r border-slate-300 font-semibold">
-                          {formatInr(item.unitPrice)}
-                        </td>
-                        <td className="py-1 px-1.5 text-right border-r border-slate-300 text-slate-600">
-                          {formatInr(item.discount || 0)}
-                        </td>
-                        <td className="py-1 px-1 text-center border-r border-slate-300 font-semibold">
-                          {item.gstRate}%
-                        </td>
-                        <td className="py-1 px-2 text-right font-bold text-slate-900">
+                        <td className="py-1 px-2 text-right font-black text-slate-900 font-mono">
                           {formatInr(item.totalPrice)}
                         </td>
                       </tr>
@@ -284,7 +282,7 @@ export const A4Invoice: React.FC<A4InvoiceProps> = ({ sale }) => {
                   })
                 ) : (
                   <tr>
-                    <td colSpan={9} className="py-3 text-center text-slate-400">
+                    <td colSpan={7} className="py-3 text-center text-slate-400">
                       No items in this invoice
                     </td>
                   </tr>
@@ -346,26 +344,35 @@ export const A4Invoice: React.FC<A4InvoiceProps> = ({ sale }) => {
             <div className="col-span-6 border border-slate-300 rounded-lg overflow-hidden bg-white shadow-xs">
               <div className="p-1.5 space-y-0.5 text-[9.5px]">
                 <div className="flex justify-between text-slate-700">
-                  <span className="font-medium">Subtotal</span>
+                  <span className="font-medium">Subtotal (Base Price)</span>
                   <span className="font-bold text-slate-900">₹ {formatInr(subtotal)}</span>
                 </div>
-                <div className="flex justify-between text-slate-700">
-                  <span className="font-medium">Product Discount</span>
-                  <span className="font-bold text-slate-900">
-                    {totalDiscount > 0 ? `(-) ₹ ${formatInr(totalDiscount)}` : `₹ 0.00`}
-                  </span>
-                </div>
-                <div className="flex justify-between text-slate-700">
-                  <span className="font-medium">Taxable Amount</span>
-                  <span className="font-bold text-slate-900">₹ {formatInr(taxableAmount)}</span>
-                </div>
-                <div className="flex justify-between text-slate-700">
-                  <span className="font-medium">CGST ({halfGst}%)</span>
-                  <span className="font-bold text-slate-900">₹ {formatInr(halfTax)}</span>
-                </div>
-                <div className="flex justify-between text-slate-700">
-                  <span className="font-medium">SGST ({halfGst}%)</span>
-                  <span className="font-bold text-slate-900">₹ {formatInr(halfTax)}</span>
+                {totalDiscount > 0 && (
+                  <div className="flex justify-between text-slate-700">
+                    <span className="font-medium">Product Discount</span>
+                    <span className="font-bold text-rose-600">(-) ₹ {formatInr(totalDiscount)}</span>
+                  </div>
+                )}
+                {isInterState ? (
+                  <div className="flex justify-between text-slate-700">
+                    <span className="font-medium">IGST (Integrated Tax)</span>
+                    <span className="font-bold text-blue-700">₹ {formatInr(taxAmount)}</span>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex justify-between text-slate-700">
+                      <span className="font-medium">CGST (Central Tax 50%)</span>
+                      <span className="font-bold text-amber-700">₹ {formatInr(halfTax)}</span>
+                    </div>
+                    <div className="flex justify-between text-slate-700">
+                      <span className="font-medium">SGST (State Tax 50%)</span>
+                      <span className="font-bold text-amber-700">₹ {formatInr(halfTax)}</span>
+                    </div>
+                  </>
+                )}
+                <div className="flex justify-between text-slate-700 border-t border-slate-200 pt-0.5 font-semibold">
+                  <span>Total GST Amount</span>
+                  <span className="font-bold text-slate-900">₹ {formatInr(taxAmount)}</span>
                 </div>
               </div>
 

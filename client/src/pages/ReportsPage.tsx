@@ -10,11 +10,15 @@ import {
   Search,
   Download,
   Eye,
-  XCircle,
+  Trash2,
   FileText,
   Calendar,
   AlertTriangle,
-  RotateCcw,
+  CheckCircle2,
+  AlertCircle,
+  X,
+  User,
+  CreditCard,
 } from 'lucide-react';
 
 export const ReportsPage: React.FC = () => {
@@ -25,14 +29,17 @@ export const ReportsPage: React.FC = () => {
   const [paymentFilter, setPaymentFilter] = useState('ALL');
   const [isLoading, setIsLoading] = useState(true);
 
+  // Notification state
+  const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
   // View Invoice Modal
   const [selectedSale, setSelectedSale] = useState<Sale | null>(null);
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
 
-  // Cancel Modal
-  const [saleToCancel, setSaleToCancel] = useState<Sale | null>(null);
-  const [cancelReason, setCancelReason] = useState('');
-  const [isCancelling, setIsCancelling] = useState(false);
+  // Delete / Cancel Invoice Modal State
+  const [saleToDelete, setSaleToDelete] = useState<Sale | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [isDeleting, setIsDeleting] = useState(false);
 
   useEffect(() => {
     fetchSales();
@@ -63,26 +70,39 @@ export const ReportsPage: React.FC = () => {
         setShowInvoiceModal(true);
       }
     } catch (err: any) {
-      alert(err.message || 'Failed to fetch invoice details');
+      setNotification({
+        type: 'error',
+        message: err.message || 'Failed to fetch invoice details',
+      });
     }
   };
 
-  const handleConfirmCancel = async (e: React.FormEvent) => {
+  const handleConfirmDelete = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!saleToCancel || !cancelReason.trim()) return;
+    if (!saleToDelete || !deleteReason.trim()) return;
 
-    setIsCancelling(true);
+    setIsDeleting(true);
     try {
-      await api.post(`/billing/${saleToCancel.id}/cancel`, {
-        reason: cancelReason.trim(),
+      const res = await api.delete(`/billing/${saleToDelete.id}`, {
+        data: { reason: deleteReason.trim() },
       });
-      setSaleToCancel(null);
-      setCancelReason('');
+
+      setNotification({
+        type: 'success',
+        message:
+          res.data.message ||
+          `Invoice #${saleToDelete.invoiceNumber} deleted/cancelled successfully and inventory restored.`,
+      });
+      setSaleToDelete(null);
+      setDeleteReason('');
       fetchSales();
     } catch (err: any) {
-      alert(err.response?.data?.message || err.message || 'Failed to cancel invoice');
+      setNotification({
+        type: 'error',
+        message: err.response?.data?.message || err.message || 'Failed to delete/cancel invoice',
+      });
     } finally {
-      setIsCancelling(false);
+      setIsDeleting(false);
     }
   };
 
@@ -116,6 +136,32 @@ export const ReportsPage: React.FC = () => {
           <span>Export Sales Ledger (.xlsx)</span>
         </button>
       </div>
+
+      {/* Notification Toast Banner */}
+      {notification && (
+        <div
+          className={`p-3.5 rounded-xl border text-xs flex items-center justify-between transition-all ${
+            notification.type === 'success'
+              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
+              : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-300'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {notification.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 flex-shrink-0" />
+            )}
+            <span className="font-semibold">{notification.message}</span>
+          </div>
+          <button
+            onClick={() => setNotification(null)}
+            className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Filter Bar */}
       <div className="p-4 bg-white dark:bg-navy-850 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
@@ -165,7 +211,7 @@ export const ReportsPage: React.FC = () => {
                 <th className="py-3 px-4">Date & Time</th>
                 <th className="py-3 px-4">Customer</th>
                 <th className="py-3 px-4">Payment</th>
-                <th className="py-3 px-4 text-right">Subtotal</th>
+                <th className="py-3 px-4 text-right">Taxable Subtotal</th>
                 <th className="py-3 px-4 text-right">Tax (GST)</th>
                 <th className="py-3 px-4 text-right">Grand Total</th>
                 <th className="py-3 px-4 text-center">Status</th>
@@ -195,14 +241,14 @@ export const ReportsPage: React.FC = () => {
                       {s.paymentMethod}
                     </span>
                   </td>
-                  <td className="py-3.5 px-4 text-right text-slate-600 dark:text-slate-300">
+                  <td className="py-3.5 px-4 text-right text-slate-600 dark:text-slate-300 font-mono">
                     ₹ {s.subtotal.toFixed(2)}
                   </td>
-                  <td className="py-3.5 px-4 text-right text-slate-500">
+                  <td className="py-3.5 px-4 text-right text-slate-500 font-mono">
                     ₹ {s.taxAmount.toFixed(2)}
                   </td>
                   <td className="py-3.5 px-4 text-right font-black text-slate-900 dark:text-white">
-                    ₹ {s.grandTotal.toLocaleString()}
+                    ₹ {s.grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                   </td>
                   <td className="py-3.5 px-4 text-center">
                     <Badge variant={s.status === 'COMPLETED' ? 'success' : 'danger'} size="sm">
@@ -224,11 +270,11 @@ export const ReportsPage: React.FC = () => {
 
                       {isOwner && s.status === 'COMPLETED' && (
                         <button
-                          onClick={() => setSaleToCancel(s)}
-                          title="Cancel Invoice & Restore Stock"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                          onClick={() => setSaleToDelete(s)}
+                          title="Delete / Cancel Invoice (Owner Only)"
+                          className="p-1.5 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
                         >
-                          <RotateCcw className="w-3.5 h-3.5" />
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       )}
                     </div>
@@ -247,50 +293,80 @@ export const ReportsPage: React.FC = () => {
         onClose={() => setShowInvoiceModal(false)}
       />
 
-      {/* Cancel Bill Modal */}
-      {saleToCancel && (
+      {/* Delete / Cancel Invoice Confirmation Modal */}
+      {saleToDelete && (
         <Modal
           isOpen={true}
-          onClose={() => setSaleToCancel(null)}
-          title={`Cancel Invoice #${saleToCancel.invoiceNumber}`}
+          onClose={() => setSaleToDelete(null)}
+          title={`Delete / Cancel Invoice #${saleToDelete.invoiceNumber}`}
           maxWidth="md"
         >
-          <form onSubmit={handleConfirmCancel} className="space-y-4">
+          <form onSubmit={handleConfirmDelete} className="space-y-4">
+            {/* Invoice Highlights Badge */}
+            <div className="p-4 bg-slate-50 dark:bg-navy-900 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-[10px] text-slate-400 uppercase font-bold block">Invoice Number</span>
+                  <span className="font-mono font-bold text-slate-900 dark:text-white text-sm">
+                    #{saleToDelete.invoiceNumber}
+                  </span>
+                </div>
+                <div className="text-right">
+                  <span className="text-[10px] text-slate-400 uppercase font-bold block">Invoice Total</span>
+                  <span className="font-mono font-black text-rose-600 dark:text-rose-400 text-sm">
+                    ₹ {saleToDelete.grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 grid grid-cols-2 gap-2 text-xs text-slate-600 dark:text-slate-300">
+                <div>
+                  <span className="text-[10px] text-slate-400 block font-bold">Customer</span>
+                  <span>{saleToDelete.customer?.name || saleToDelete.customerName || 'Walk-in'}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 block font-bold">Payment Mode</span>
+                  <span>{saleToDelete.paymentMethod}</span>
+                </div>
+              </div>
+            </div>
+
             <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-xl text-rose-800 dark:text-rose-300 text-xs flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+              <AlertTriangle className="w-5 h-5 flex-shrink-0" />
               <span>
-                Cancelling this invoice will immediately restore all inventory items and release any attached serial/chassis numbers back to stock.
+                <strong>Warning:</strong> Deleting this invoice will mark it as CANCELLED, restore product stock back to inventory, and release any attached serial/chassis numbers.
               </span>
             </div>
 
             <div>
-              <label className="text-xs font-bold text-slate-500 uppercase">
-                Cancellation Reason (Mandatory)
+              <label className="text-xs font-bold text-slate-500 uppercase block mb-1">
+                Reason for Deletion / Cancellation <span className="text-rose-500">*</span>
               </label>
               <textarea
                 required
                 rows={3}
-                value={cancelReason}
-                onChange={(e) => setCancelReason(e.target.value)}
-                placeholder="e.g. Customer changed mind, accidental duplicate bill, returned item..."
-                className="w-full mt-1 px-3 py-2 text-xs bg-slate-50 dark:bg-navy-900 border rounded-xl"
+                value={deleteReason}
+                onChange={(e) => setDeleteReason(e.target.value)}
+                placeholder="e.g. Customer returned items, erroneous duplicate bill, order cancelled..."
+                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-navy-900 border rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-rose-500"
               />
             </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t">
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
               <button
                 type="button"
-                onClick={() => setSaleToCancel(null)}
-                className="px-4 py-2 rounded-xl border text-xs font-bold"
+                onClick={() => setSaleToDelete(null)}
+                disabled={isDeleting}
+                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-navy-800"
               >
                 Dismiss
               </button>
               <button
                 type="submit"
-                disabled={isCancelling}
-                className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-md disabled:opacity-50"
+                disabled={isDeleting || !deleteReason.trim()}
+                className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-md shadow-rose-600/20 disabled:opacity-50 transition-all"
               >
-                {isCancelling ? 'Processing...' : 'Confirm Cancellation & Restore Stock'}
+                {isDeleting ? 'Deleting Invoice...' : 'Confirm Deletion & Restore Stock'}
               </button>
             </div>
           </form>

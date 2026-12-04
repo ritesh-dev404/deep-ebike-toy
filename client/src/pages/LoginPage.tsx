@@ -338,7 +338,7 @@ export const LoginPage: React.FC = () => {
                     {activeTab === 'REGISTER' && 'Employee Registration'}
                   </h2>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    {activeTab === 'OWNER' && 'Full administrative & store control access'}
+                    {activeTab === 'OWNER' && 'Sign in with your registered Owner email & password'}
                     {activeTab === 'EMPLOYEE' && 'Sign in with your employee username'}
                     {activeTab === 'REGISTER' && 'Submit details for owner approval'}
                   </p>
@@ -389,18 +389,22 @@ export const LoginPage: React.FC = () => {
                 <form onSubmit={handleLoginSubmit} className="space-y-4">
                   <div>
                     <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
-                      {activeTab === 'OWNER' ? 'Owner Username or Email' : 'Employee Username'}
+                      {activeTab === 'OWNER' ? 'Owner Email Address' : 'Employee Username'}
                     </label>
                     <div className="relative">
-                      <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      {activeTab === 'OWNER' ? (
+                        <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      ) : (
+                        <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      )}
                       <input
-                        type="text"
+                        type={activeTab === 'OWNER' ? 'email' : 'text'}
                         required
                         value={username}
                         onChange={(e) => setUsername(e.target.value)}
                         placeholder={
                           activeTab === 'OWNER'
-                            ? 'Enter owner username or email'
+                            ? 'deepbiketoys@gmail.com'
                             : 'Enter employee username (e.g. rohit)'
                         }
                         className="w-full pl-10 pr-4 py-2.5 bg-slate-900/80 border border-slate-700 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500 transition-colors"

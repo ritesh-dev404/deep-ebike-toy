@@ -40,6 +40,7 @@ export interface Product {
   purchasePrice?: number; // Only for owner
   sellingPrice: number;
   gstRate: number;
+  gstAmount?: number;
   availableQuantity: number;
   minStockLevel: number;
   imageUrl?: string;
@@ -166,6 +167,16 @@ export interface StockMovement {
   createdBy: { id: string; fullName: string };
 }
 
+export interface PendingEmployeeRegistration {
+  id: string;
+  fullName: string;
+  username: string;
+  phone?: string;
+  email?: string;
+  createdAt: string;
+  role?: { name: string };
+}
+
 export interface DashboardSummary {
   todaySales: number;
   todayBillsCount: number;
@@ -179,6 +190,7 @@ export interface DashboardSummary {
   lowStockCount: number;
   lowStockProducts: any[];
   totalEmployees: number;
+  pendingRegistrations?: PendingEmployeeRegistration[];
   recentTransactions: Sale[];
   topSellingProducts: Array<{
     productId: string;

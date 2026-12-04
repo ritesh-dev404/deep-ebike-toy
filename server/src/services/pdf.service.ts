@@ -29,6 +29,8 @@ export interface InvoiceData {
   amountReceived: number;
   changeAmount: number;
   cashierName: string;
+  notes?: string | null;
+  isInterState?: boolean;
 }
 
 export class PdfService {
@@ -56,8 +58,31 @@ export class PdfService {
     const lightBg = '#F8FAFC';
     const borderColor = '#CBD5E1';
 
+    const drawPageBorder = () => {
+      doc.rect(25, 25, 545, 792).lineWidth(1).strokeColor(borderColor).stroke();
+    };
+
+    const drawBottomBanner = () => {
+      doc.rect(25, 792, 545, 25).fill(navyColor);
+      doc.fillColor(goldColor).fontSize(7.5).font('Helvetica-Bold')
+        .text('Electric Bikes & Scooters   |   Kids Ride-On Toys   |   Spare Parts   |   Service & Support', 25, 800, { align: 'center', width: 545 });
+    };
+
+    const drawTableHeader = (topY: number) => {
+      doc.rect(25, topY, 545, 20).fill(navyColor);
+      doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(7);
+      doc.text('Sr. No.', 28, topY + 6, { width: 25, align: 'center' });
+      doc.text('Product / Description', 58, topY + 6, { width: 165 });
+      doc.text('Model / Variant', 228, topY + 6, { width: 55, align: 'center' });
+      doc.text('HSN / SAC', 288, topY + 6, { width: 45, align: 'center' });
+      doc.text('Qty', 338, topY + 6, { width: 25, align: 'center' });
+      doc.text('Base Price (₹)', 368, topY + 6, { width: 58, align: 'right' });
+      doc.text('GST Amt (₹)', 430, topY + 6, { width: 55, align: 'right' });
+      doc.text('Total Amount (₹)', 490, topY + 6, { width: 75, align: 'right' });
+    };
+
     // 1. Outer Border
-    doc.rect(25, 25, 545, 792).lineWidth(1).strokeColor(borderColor).stroke();
+    drawPageBorder();
 
     // 2. Top Header Box
     doc.rect(25, 25, 545, 68).fill(navyColor);
@@ -137,20 +162,10 @@ export class PdfService {
 
     // 5. Products Table Header
     const tableTop = 220;
-    doc.rect(25, tableTop, 545, 20).fill(navyColor);
-
-    doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(7);
-    doc.text('Sr. No.', 28, tableTop + 6, { width: 25, align: 'center' });
-    doc.text('Product / Description', 58, tableTop + 6, { width: 175 });
-    doc.text('Model / Variant', 235, tableTop + 6, { width: 70, align: 'center' });
-    doc.text('HSN / SAC', 310, tableTop + 6, { width: 45, align: 'center' });
-    doc.text('Qty', 360, tableTop + 6, { width: 25, align: 'center' });
-    doc.text('Unit Price (₹)', 390, tableTop + 6, { width: 48, align: 'right' });
-    doc.text('Disc (₹)', 442, tableTop + 6, { width: 35, align: 'right' });
-    doc.text('GST (%)', 480, tableTop + 6, { width: 30, align: 'center' });
-    doc.text('Total (₹)', 515, tableTop + 6, { width: 50, align: 'right' });
+    drawTableHeader(tableTop);
 
     let currentY = tableTop + 24;
+    const maxItemsY = 770;
     doc.font('Helvetica').fontSize(7.5).fillColor('#1E293B');
 
     data.items.forEach((item, index) => {
@@ -159,33 +174,53 @@ export class PdfService {
       const serials = item.serialNumbers && item.serialNumbers.length > 0 ? item.serialNumbers : [];
       if (serials.length > 0) lineItemHeight += 10;
 
+      // Paginate cleanly when items exceed single page height (e.g. 50 or 100 items)
+      if (currentY + lineItemHeight > maxItemsY) {
+        drawBottomBanner();
+        doc.addPage();
+        drawPageBorder();
+        doc.fillColor(navyColor).fontSize(8).font('Helvetica-Bold')
+          .text(`TAX INVOICE #${data.invoiceNumber} (Continued)`, 35, 34);
+        drawTableHeader(50);
+        currentY = 74;
+        doc.font('Helvetica').fontSize(7.5).fillColor('#1E293B');
+      }
+
       if (isEven) {
         doc.rect(25, currentY - 3, 545, lineItemHeight).fill('#F8FAFC');
       }
 
       doc.fillColor('#1E293B').font('Helvetica-Bold').text(String(index + 1), 28, currentY, { width: 25, align: 'center' });
-      doc.text(item.productName, 58, currentY, { width: 175 });
+      doc.text(item.productName, 58, currentY, { width: 165 });
 
       if (serials.length > 0) {
         doc.fillColor('#EA580C').fontSize(6.5).font('Helvetica');
-        doc.text(`Chassis/Serial: ${serials.join(', ')}`, 58, currentY + 10, { width: 175 });
+        doc.text(`Chassis/Serial: ${serials.join(', ')}`, 58, currentY + 10, { width: 165 });
         doc.fillColor('#1E293B').fontSize(7.5);
       }
 
-      doc.font('Helvetica').text(item.modelVariant || 'Standard', 235, currentY, { width: 70, align: 'center' });
-      doc.text(item.hsnCode || (item.gstRate === 5 ? '871160' : item.gstRate === 12 ? '950300' : '851290'), 310, currentY, { width: 45, align: 'center' });
-      doc.font('Helvetica-Bold').text(String(item.quantity), 360, currentY, { width: 25, align: 'center' });
-      doc.font('Helvetica').text(item.unitPrice.toLocaleString('en-IN', { minimumFractionDigits: 2 }), 390, currentY, { width: 48, align: 'right' });
-      doc.text(item.discount ? item.discount.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '0.00', 442, currentY, { width: 35, align: 'right' });
-      doc.text(`${item.gstRate}%`, 480, currentY, { width: 30, align: 'center' });
-      doc.font('Helvetica-Bold').text(item.totalPrice.toLocaleString('en-IN', { minimumFractionDigits: 2 }), 515, currentY, { width: 50, align: 'right' });
+      doc.font('Helvetica').text(item.modelVariant || 'Standard', 228, currentY, { width: 55, align: 'center' });
+      doc.text(item.hsnCode || (item.gstRate === 5 ? '871160' : item.gstRate === 12 ? '950300' : '851290'), 288, currentY, { width: 45, align: 'center' });
+      doc.font('Helvetica-Bold').text(String(item.quantity), 338, currentY, { width: 25, align: 'center' });
+      doc.font('Helvetica').text(item.unitPrice.toLocaleString('en-IN', { minimumFractionDigits: 2 }), 368, currentY, { width: 58, align: 'right' });
+      doc.font('Helvetica').text(item.taxAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 }), 430, currentY, { width: 55, align: 'right' });
+      doc.font('Helvetica-Bold').text(item.totalPrice.toLocaleString('en-IN', { minimumFractionDigits: 2 }), 490, currentY, { width: 75, align: 'right' });
 
       currentY += lineItemHeight;
       doc.moveTo(25, currentY - 2).lineTo(570, currentY - 2).lineWidth(0.5).strokeColor('#E2E8F0').stroke();
     });
 
-    // 6. Four Feature Badges
-    const badgeY = Math.max(currentY + 6, 420);
+    // 6. Four Feature Badges + Summary + Terms + Signatures
+    // Ensure footer summary block (~270pt tall) never clips over bottom banner at y=792
+    let badgeY = Math.max(currentY + 6, 420);
+    if (currentY + 275 > 785) {
+      drawBottomBanner();
+      doc.addPage();
+      drawPageBorder();
+      doc.fillColor(navyColor).fontSize(8).font('Helvetica-Bold')
+        .text(`TAX INVOICE #${data.invoiceNumber} — Summary`, 35, 34);
+      badgeY = 52;
+    }
     const badgeW = 130;
     const badgeGap = 8;
     const badges = [
@@ -204,7 +239,7 @@ export class PdfService {
 
     // 7. Amount in Words & Totals Section
     const halfTax = data.taxAmount / 2;
-    const taxableAmount = Math.max(0, data.grandTotal - data.taxAmount);
+    const taxableAmount = data.subtotal ? Math.max(0, data.subtotal - (data.discountAmount || 0)) : Math.max(0, data.grandTotal - data.taxAmount);
     const summaryTop = badgeY + 34;
 
     // Left Box: Amount in Words
@@ -230,13 +265,21 @@ export class PdfService {
     doc.font('Helvetica-Bold').fillColor('#0F172A').text(`₹ ${taxableAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, 445, subY, { align: 'right', width: 115 });
     subY += 12;
 
-    doc.font('Helvetica').fillColor('#475569').text('CGST (Central Tax)', 315, subY);
-    doc.font('Helvetica-Bold').fillColor('#0F172A').text(`₹ ${halfTax.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, 445, subY, { align: 'right', width: 115 });
-    subY += 12;
+    const isInterState = data.isInterState || (data.notes && data.notes.includes('[INTER_STATE]'));
 
-    doc.font('Helvetica').fillColor('#475569').text('SGST (State Tax)', 315, subY);
-    doc.font('Helvetica-Bold').fillColor('#0F172A').text(`₹ ${halfTax.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, 445, subY, { align: 'right', width: 115 });
-    subY += 15;
+    if (isInterState) {
+      doc.font('Helvetica').fillColor('#475569').text('IGST (Integrated Tax)', 315, subY);
+      doc.font('Helvetica-Bold').fillColor('#0F172A').text(`₹ ${data.taxAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, 445, subY, { align: 'right', width: 115 });
+      subY += 15;
+    } else {
+      doc.font('Helvetica').fillColor('#475569').text('CGST (Central Tax)', 315, subY);
+      doc.font('Helvetica-Bold').fillColor('#0F172A').text(`₹ ${halfTax.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, 445, subY, { align: 'right', width: 115 });
+      subY += 12;
+
+      doc.font('Helvetica').fillColor('#475569').text('SGST (State Tax)', 315, subY);
+      doc.font('Helvetica-Bold').fillColor('#0F172A').text(`₹ ${halfTax.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, 445, subY, { align: 'right', width: 115 });
+      subY += 15;
+    }
 
     // Grand Total Golden Bar
     doc.rect(305, subY - 3, 265, 23).fill(goldColor);
@@ -292,9 +335,7 @@ export class PdfService {
     doc.font('Helvetica-Bold').fontSize(8).fillColor('#0F172A').text('Authorized Signature', 395, sigY + 40, { align: 'center', width: 130 });
 
     // 10. Bottom Banner
-    doc.rect(25, 792, 545, 25).fill(navyColor);
-    doc.fillColor(goldColor).fontSize(7.5).font('Helvetica-Bold')
-      .text('Electric Bikes & Scooters   |   Kids Ride-On Toys   |   Spare Parts   |   Service & Support', 25, 800, { align: 'center', width: 545 });
+    drawBottomBanner();
 
     doc.end();
   }

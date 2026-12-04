@@ -569,3 +569,141 @@ export const updateRolePermissions = async (req: Request, res: Response) => {
     return res.status(500).json({ success: false, message: error.message });
   }
 };
+
+/**
+ * List all pending employee registrations (Owner only)
+ */
+export const getPendingRegistrations = async (req: Request, res: Response) => {
+  try {
+    const pendingUsers = await prisma.user.findMany({
+      where: {
+        isActive: false,
+        lastLogin: null,
+        role: { name: 'EMPLOYEE' },
+      },
+      select: {
+        id: true,
+        fullName: true,
+        username: true,
+        phone: true,
+        email: true,
+        createdAt: true,
+        role: {
+          select: {
+            id: true,
+            name: true,
+            description: true,
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const pendingWithStatus = pendingUsers.map((u) => ({
+      ...u,
+      status: 'PENDING',
+    }));
+
+    return res.json({ success: true, data: pendingWithStatus });
+  } catch (error: any) {
+    console.error('getPendingRegistrations error:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * Approve & Activate employee registration (Owner only)
+ */
+export const approveRegistration = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+
+    const user = await prisma.user.findUnique({
+      where: { id },
+      include: { role: true },
+    });
+
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    const updated = await prisma.user.update({
+      where: { id },
+      data: { isActive: true },
+      include: { role: true },
+    });
+
+    await logAudit({
+      userId: req.user?.id,
+      action: 'APPROVE_EMPLOYEE_REGISTRATION',
+      entityName: 'User',
+      entityId: id,
+      newValues: { isActive: true, username: updated.username },
+      ipAddress: req.ip,
+    });
+
+    const { passwordHash: _, ...safeUser } = updated;
+    return res.json({
+      success: true,
+      message: `Employee account for ${updated.fullName} (@${updated.username}) has been approved and activated.`,
+      data: safeUser,
+    });
+  } catch (error: any) {
+    console.error('approveRegistration error:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * Reject employee registration (Owner only)
+ */
+export const rejectRegistration = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+
+    const user = await prisma.user.findUnique({
+      where: { id },
+      include: {
+        role: true,
+        _count: { select: { sales: true } },
+      },
+    });
+
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    if (user.role.name === 'OWNER') {
+      return res.status(400).json({
+        success: false,
+        message: 'Security violation: Store Owner accounts cannot be rejected.',
+      });
+    }
+
+    if (user._count.sales > 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Cannot delete an account with existing sales transactions. Please deactivate instead.',
+      });
+    }
+
+    await prisma.user.delete({ where: { id } });
+
+    await logAudit({
+      userId: req.user?.id,
+      action: 'REJECT_EMPLOYEE_REGISTRATION',
+      entityName: 'User',
+      entityId: id,
+      newValues: { username: user.username, fullName: user.fullName },
+      ipAddress: req.ip,
+    });
+
+    return res.json({
+      success: true,
+      message: `Registration for ${user.fullName} (@${user.username}) has been rejected.`,
+    });
+  } catch (error: any) {
+    console.error('rejectRegistration error:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};

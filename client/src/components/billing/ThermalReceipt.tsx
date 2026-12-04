@@ -39,8 +39,9 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ sale }) => {
           <tr className="border-b border-black">
             <th className="py-1">Item</th>
             <th className="py-1 text-center">Qty</th>
-            <th className="py-1 text-right">Rate</th>
-            <th className="py-1 text-right">Amt</th>
+            <th className="py-1 text-right">Price</th>
+            <th className="py-1 text-right">GST</th>
+            <th className="py-1 text-right">Final</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-dotted divide-gray-400">
@@ -52,11 +53,12 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ sale }) => {
                   <td className="py-1 pr-1 font-semibold">{item.productName}</td>
                   <td className="py-1 text-center">{item.quantity}</td>
                   <td className="py-1 text-right">{item.unitPrice.toFixed(2)}</td>
-                  <td className="py-1 text-right">{item.totalPrice.toFixed(2)}</td>
+                  <td className="py-1 text-right">{item.taxAmount.toFixed(2)}</td>
+                  <td className="py-1 text-right font-bold">{item.totalPrice.toFixed(2)}</td>
                 </tr>
                 {serials.length > 0 && (
                   <tr>
-                    <td colSpan={4} className="text-[9px] text-gray-700 italic pb-1">
+                    <td colSpan={5} className="text-[9px] text-gray-700 italic pb-1">
                       SN: {serials.join(', ')}
                     </td>
                   </tr>
@@ -70,13 +72,28 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ sale }) => {
       {/* Totals Summary */}
       <div className="pt-2 border-t border-black space-y-1 text-[11px]">
         <div className="flex justify-between">
-          <span>Subtotal:</span>
+          <span>Taxable Subtotal:</span>
           <span>₹ {sale.subtotal.toFixed(2)}</span>
         </div>
-        <div className="flex justify-between">
-          <span>GST Tax:</span>
-          <span>₹ {sale.taxAmount.toFixed(2)}</span>
-        </div>
+        {sale.taxAmount > 0 && (
+          sale.notes?.includes('[INTER_STATE]') ? (
+            <div className="flex justify-between">
+              <span>IGST (Integrated Tax):</span>
+              <span>₹ {sale.taxAmount.toFixed(2)}</span>
+            </div>
+          ) : (
+            <>
+              <div className="flex justify-between">
+                <span>CGST (Central Tax):</span>
+                <span>₹ {(sale.taxAmount / 2).toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>SGST (State Tax):</span>
+                <span>₹ {(sale.taxAmount / 2).toFixed(2)}</span>
+              </div>
+            </>
+          )
+        )}
         {sale.discountAmount > 0 && (
           <div className="flex justify-between">
             <span>Discount:</span>

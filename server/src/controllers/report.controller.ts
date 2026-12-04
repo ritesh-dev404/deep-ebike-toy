@@ -131,6 +131,28 @@ export const getDashboardSummary = async (req: Request, res: Response) => {
       totalSupplierPayable = suppliers.reduce((acc, s) => acc + s.outstandingBalance, 0);
     }
 
+    // Pending employee registrations (visible to owner on dashboard)
+    let pendingRegistrations: any[] = [];
+    if (isOwner) {
+      pendingRegistrations = await prisma.user.findMany({
+        where: {
+          isActive: false,
+          lastLogin: null,
+          role: { name: 'EMPLOYEE' },
+        },
+        select: {
+          id: true,
+          fullName: true,
+          username: true,
+          phone: true,
+          email: true,
+          createdAt: true,
+          role: { select: { name: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+    }
+
     return res.json({
       success: true,
       data: {
@@ -146,6 +168,7 @@ export const getDashboardSummary = async (req: Request, res: Response) => {
         lowStockCount: lowStockProducts.length,
         lowStockProducts,
         totalEmployees,
+        pendingRegistrations: isOwner ? pendingRegistrations : undefined,
         recentTransactions,
         topSellingProducts,
         monthlyPurchasesTotal: isOwner ? Math.round(monthlyPurchasesTotal * 100) / 100 : undefined,

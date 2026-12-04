@@ -1,6 +1,6 @@
 import app from './app';
 import { ENV } from './config/env';
-import { isUsingPostgres } from './config/prisma';
+import prisma, { isUsingPostgres } from './config/prisma';
 import { SyncService } from './services/sync.service';
 
 const PORT = ENV.PORT || 5000;
@@ -27,9 +27,19 @@ const server = app.listen(PORT, () => {
   }
 });
 
+// Align HTTP timeouts for Render / reverse proxies and large invoice payloads
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
+server.requestTimeout = 60000;
+
 process.on('SIGTERM', () => {
   console.log('SIGTERM received. Shutting down gracefully...');
-  server.close(() => {
+  server.close(async () => {
+    try {
+      await prisma.$disconnect();
+    } catch {
+      // Ignore disconnect errors on shutdown
+    }
     console.log('Process terminated.');
   });
 });

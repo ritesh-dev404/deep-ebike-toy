@@ -18,39 +18,59 @@ import {
   Tag,
   Zap,
   ShoppingBag,
-  Clock,
-  Calendar,
+  Percent,
+  Layers,
+  Globe2,
 } from 'lucide-react';
 
 interface BillItem {
   id: string;
   productId?: string;
   name: string;
-  unitPrice: number;
+  unitPrice: number; // Product Price (Base Selling Price, GST EXCLUSIVE)
   quantity: number;
-  gstRate: number;
+  gstAmount: number; // Manual per-unit GST amount in ₹ (e.g. ₹1,000)
+  gstRate: number; // Effective rate for information (e.g. 5%)
   discount: number;
-  totalPrice: number;
+  taxableAmount: number; // Taxable Base Amount (unitPrice * quantity - discount)
+  cgstAmount: number; // CGST (50% of GST for Intrastate)
+  sgstAmount: number; // SGST (50% of GST for Intrastate)
+  igstAmount: number; // IGST (100% of GST for Interstate)
+  taxAmount: number; // Total GST Amount = perUnitGst * quantity
+  totalPrice: number; // Grand Total = Taxable Amount + Total GST
   hsnCode?: string;
 }
 
+function createBillIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `bill-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export const PosPage: React.FC = () => {
-  // Ultra-simple inputs
+  // GST & Pricing Settings: Product price is strictly treated as GST EXCLUSIVE (Base Price)
+  const [supplyType, setSupplyType] = useState<'INTRA_STATE' | 'INTER_STATE'>('INTRA_STATE');
+
+  // Fast Add Product inputs
   const [productNameInput, setProductNameInput] = useState<string>('');
   const [priceInput, setPriceInput] = useState<string>('');
-  const [gstRateInput, setGstRateInput] = useState<number>(5);
+  const [gstAmountInput, setGstAmountInput] = useState<string>('0');
 
   // Optional customer details
   const [customerName, setCustomerName] = useState<string>('');
   const [customerPhone, setCustomerPhone] = useState<string>('');
   const [customerAddress, setCustomerAddress] = useState<string>('');
 
-  // Bill items list
+  // Bill items list & checkout
   const [items, setItems] = useState<BillItem[]>([]);
+  const [overallDiscountInput, setOverallDiscountInput] = useState<string>('');
   const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'UPI' | 'CARD' | 'OTHER'>('CASH');
   const [amountReceived, setAmountReceived] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [billIdempotencyKey, setBillIdempotencyKey] = useState<string>(() => createBillIdempotencyKey());
 
   // Live Catalog for smart suggestions
   const [catalog, setCatalog] = useState<Product[]>([]);
@@ -63,10 +83,26 @@ export const PosPage: React.FC = () => {
 
   const productNameRef = useRef<HTMLInputElement>(null);
   const priceInputRef = useRef<HTMLInputElement>(null);
+  const isSubmittingRef = useRef<boolean>(false);
 
   useEffect(() => {
     fetchProducts();
   }, []);
+
+  // Rotate idempotency key whenever the draft bill content changes so edited retries
+  // create a fresh billing request, while unmodified retries safely reuse the same key.
+  useEffect(() => {
+    setBillIdempotencyKey(createBillIdempotencyKey());
+  }, [
+    items,
+    customerName,
+    customerPhone,
+    customerAddress,
+    overallDiscountInput,
+    paymentMethod,
+    amountReceived,
+    supplyType,
+  ]);
 
   const fetchProducts = async () => {
     try {
@@ -79,13 +115,70 @@ export const PosPage: React.FC = () => {
     }
   };
 
+  /**
+   * GST EXCLUSIVE Calculation Formula with Manual GST Amount:
+   * Taxable Subtotal = Base Price * Qty - Discount (Never extract GST from price)
+   * Total GST = Per-Unit GST Amount * Qty (Add GST on top)
+   * Intrastate: CGST = Total GST / 2, SGST = Total GST / 2
+   * Interstate: IGST = Total GST
+   * Grand Total = Taxable Subtotal + Total GST
+   */
+  const calculateLine = (
+    unitPrice: number,
+    perUnitGst: number,
+    qty: number,
+    discount: number,
+    isInterStateSale?: boolean
+  ) => {
+    const validUnitPrice = isNaN(unitPrice) || unitPrice < 0 ? 0 : unitPrice;
+    const validPerUnitGst = isNaN(perUnitGst) || perUnitGst < 0 ? 0 : perUnitGst;
+    const validQty = Math.max(1, qty);
+    const validDiscount = isNaN(discount) || discount < 0 ? 0 : discount;
+
+    const taxableAmount = Math.max(0, validUnitPrice * validQty - validDiscount);
+    const totalTax = Math.round(validPerUnitGst * validQty * 100) / 100;
+    const isInter = isInterStateSale !== undefined ? isInterStateSale : supplyType === 'INTER_STATE';
+    const cgstAmount = !isInter ? Math.round((totalTax / 2) * 100) / 100 : 0;
+    const sgstAmount = !isInter ? Math.round((totalTax / 2) * 100) / 100 : 0;
+    const igstAmount = isInter ? totalTax : 0;
+    const totalPrice = Math.round((taxableAmount + totalTax) * 100) / 100;
+    const effectiveGstRate = validUnitPrice > 0 ? Math.round(((validPerUnitGst / validUnitPrice) * 100) * 100) / 100 : 0;
+
+    return {
+      taxableAmount: Math.round(taxableAmount * 100) / 100,
+      cgstAmount,
+      sgstAmount,
+      igstAmount,
+      taxAmount: totalTax,
+      totalPrice,
+      effectiveGstRate,
+      gstAmount: validPerUnitGst,
+    };
+  };
+
+  // Re-calculate all items when Supply Type changes between Intra-State & Inter-State
+  const handleSupplyTypeChange = (newSupplyType: 'INTRA_STATE' | 'INTER_STATE') => {
+    setSupplyType(newSupplyType);
+    const isInter = newSupplyType === 'INTER_STATE';
+    setItems((prev) =>
+      prev.map((item) => {
+        const calcs = calculateLine(item.unitPrice, item.gstAmount, item.quantity, item.discount, isInter);
+        return {
+          ...item,
+          ...calcs,
+        };
+      })
+    );
+  };
+
   const handleProductNameChange = (value: string) => {
     setProductNameInput(value);
     if (value.trim().length > 1) {
-      const matches = catalog.filter((p) =>
-        p.name.toLowerCase().includes(value.toLowerCase()) ||
-        p.productCode.toLowerCase().includes(value.toLowerCase()) ||
-        p.barcode?.toLowerCase().includes(value.toLowerCase())
+      const matches = catalog.filter(
+        (p) =>
+          p.name.toLowerCase().includes(value.toLowerCase()) ||
+          p.productCode.toLowerCase().includes(value.toLowerCase()) ||
+          p.barcode?.toLowerCase().includes(value.toLowerCase())
       );
       setFilteredSuggestions(matches.slice(0, 5));
       setShowSuggestions(true);
@@ -97,7 +190,8 @@ export const PosPage: React.FC = () => {
   const handleSelectSuggestion = (prod: Product) => {
     setProductNameInput(prod.name);
     setPriceInput(String(prod.sellingPrice));
-    setGstRateInput(prod.gstRate || 5);
+    const gstAmt = prod.gstAmount !== undefined && prod.gstAmount !== null ? prod.gstAmount : 0;
+    setGstAmountInput(String(gstAmt));
     setShowSuggestions(false);
     priceInputRef.current?.focus();
   };
@@ -113,10 +207,15 @@ export const PosPage: React.FC = () => {
 
     const price = parseFloat(priceInput);
     if (isNaN(price) || price < 0) {
-      setError('Please enter a valid selling price');
+      setError('Please enter a valid product price');
       priceInputRef.current?.focus();
       return;
     }
+
+    const manualGst = parseFloat(gstAmountInput);
+    const gstAmt = isNaN(manualGst) || manualGst < 0 ? 0 : manualGst;
+    const isInter = supplyType === 'INTER_STATE';
+    const calcs = calculateLine(price, gstAmt, 1, 0, isInter);
 
     // Check if matched in catalog
     const matchedProd = catalog.find(
@@ -128,16 +227,23 @@ export const PosPage: React.FC = () => {
       productId: matchedProd?.id,
       name: productNameInput.trim(),
       unitPrice: price,
-      quantity: 1, // Default quantity 1
-      gstRate: matchedProd?.gstRate || gstRateInput,
+      quantity: 1,
+      gstAmount: gstAmt,
+      gstRate: calcs.effectiveGstRate,
       discount: 0,
-      totalPrice: price,
+      taxableAmount: calcs.taxableAmount,
+      cgstAmount: calcs.cgstAmount,
+      sgstAmount: calcs.sgstAmount,
+      igstAmount: calcs.igstAmount,
+      taxAmount: calcs.taxAmount,
+      totalPrice: calcs.totalPrice,
       hsnCode: matchedProd?.brand ? '8711' : '9503',
     };
 
     setItems((prev) => [...prev, newItem]);
     setProductNameInput('');
     setPriceInput('');
+    setGstAmountInput('0');
     setError(null);
     setShowSuggestions(false);
     productNameRef.current?.focus();
@@ -153,10 +259,17 @@ export const PosPage: React.FC = () => {
         .map((item) => {
           if (item.id === id) {
             const newQty = Math.max(1, item.quantity + delta);
+            const calcs = calculateLine(
+              item.unitPrice,
+              item.gstAmount,
+              newQty,
+              item.discount,
+              supplyType === 'INTER_STATE'
+            );
             return {
               ...item,
               quantity: newQty,
-              totalPrice: newQty * item.unitPrice - item.discount,
+              ...calcs,
             };
           }
           return item;
@@ -169,10 +282,40 @@ export const PosPage: React.FC = () => {
     setItems((prev) =>
       prev.map((item) => {
         if (item.id === id) {
+          const validPrice = isNaN(newPrice) || newPrice < 0 ? 0 : newPrice;
+          const calcs = calculateLine(
+            validPrice,
+            item.gstAmount,
+            item.quantity,
+            item.discount,
+            supplyType === 'INTER_STATE'
+          );
           return {
             ...item,
-            unitPrice: newPrice,
-            totalPrice: item.quantity * newPrice - item.discount,
+            unitPrice: validPrice,
+            ...calcs,
+          };
+        }
+        return item;
+      })
+    );
+  };
+
+  const handleUpdateGstAmount = (id: string, newGst: number) => {
+    setItems((prev) =>
+      prev.map((item) => {
+        if (item.id === id) {
+          const validGst = isNaN(newGst) || newGst < 0 ? 0 : newGst;
+          const calcs = calculateLine(
+            item.unitPrice,
+            validGst,
+            item.quantity,
+            item.discount,
+            supplyType === 'INTER_STATE'
+          );
+          return {
+            ...item,
+            ...calcs,
           };
         }
         return item;
@@ -186,60 +329,103 @@ export const PosPage: React.FC = () => {
     setCustomerPhone('');
     setCustomerAddress('');
     setAmountReceived('');
+    setOverallDiscountInput('');
+    setGstAmountInput('0');
     setError(null);
+    setBillIdempotencyKey(createBillIdempotencyKey());
   };
 
   // Real-time automatic calculations
-  const grandTotal = items.reduce((sum, item) => sum + item.totalPrice, 0);
-  const totalTax = items.reduce((sum, item) => {
-    const tax = (item.totalPrice * item.gstRate) / (100 + item.gstRate);
-    return sum + tax;
-  }, 0);
-  const subtotal = grandTotal;
-  const taxableAmount = Math.max(0, grandTotal - totalTax);
-  const cgst = totalTax / 2;
-  const sgst = totalTax / 2;
+  const taxableSubtotal = items.reduce((sum, item) => sum + item.taxableAmount, 0);
+  const totalTax = items.reduce((sum, item) => sum + item.taxAmount, 0);
+  const overallDiscount = parseFloat(overallDiscountInput) || 0;
+  const rawGrandTotal = items.reduce((sum, item) => sum + item.totalPrice, 0) - overallDiscount;
+  const grandTotal = Math.max(0, Math.round(rawGrandTotal * 100) / 100);
+
+  // Intra-State vs Inter-State GST breakdown
+  const isInterState = supplyType === 'INTER_STATE';
+  const cgst = !isInterState ? Math.round((totalTax / 2) * 100) / 100 : 0;
+  const sgst = !isInterState ? Math.round((totalTax / 2) * 100) / 100 : 0;
+  const igst = isInterState ? Math.round(totalTax * 100) / 100 : 0;
+
   const receivedNum = parseFloat(amountReceived) || grandTotal;
   const changeDue = Math.max(0, receivedNum - grandTotal);
 
+  // Live input preview calculations
+  const parsedPrice = parseFloat(priceInput) || 0;
+  const parsedGstAmount = parseFloat(gstAmountInput) || 0;
+  const livePreview = calculateLine(parsedPrice, parsedGstAmount, 1, 0, isInterState);
+
   const handleGenerateBill = async () => {
+    if (isSubmittingRef.current || isSubmitting) {
+      return;
+    }
+
     if (items.length === 0) {
       setError('Please add at least one product to generate the bill.');
       productNameRef.current?.focus();
       return;
     }
 
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     setError(null);
+    setSuccessMessage(null);
 
     try {
       const payload = {
+        idempotencyKey: billIdempotencyKey,
         customerName: customerName.trim() || undefined,
         customerPhone: customerPhone.trim() || undefined,
         customerAddress: customerAddress.trim() || undefined,
         paymentMethod,
         amountReceived: receivedNum,
+        discountAmount: overallDiscount,
+        pricingMode: 'EXCLUSIVE',
+        isInterState,
         items: items.map((i) => ({
           productId: i.productId,
           productName: i.name,
           quantity: i.quantity,
           unitPrice: i.unitPrice,
+          gstAmount: i.gstAmount,
           gstRate: i.gstRate,
           discount: i.discount,
           hsnCode: i.hsnCode,
+          pricingMode: 'EXCLUSIVE',
         })),
       };
 
-      const res = await api.post('/billing', payload);
-      if (res.data.success) {
-        setCompletedSale(res.data.data);
+      const res = await api.post('/billing', payload, {
+        headers: { 'Idempotency-Key': billIdempotencyKey },
+      });
+
+      if (res.data?.success && res.data?.data) {
+        const createdSale: Sale = res.data.data;
+        setCompletedSale(createdSale);
         setShowInvoiceModal(true);
+        setSuccessMessage(`Invoice #${createdSale.invoiceNumber} generated successfully.`);
         clearBill();
-        fetchProducts(); // Refresh stock
+        fetchProducts(); // Non-blocking stock refresh
+      } else {
+        setError(res.data?.message || 'Unable to generate invoice. All bill items have been preserved — please retry.');
       }
     } catch (err: any) {
-      setError(err.response?.data?.message || err.message || 'Failed to generate invoice');
+      const isTimeout = err?.code === 'ECONNABORTED' || String(err?.message || '').toLowerCase().includes('timeout');
+      const isNetwork = !err?.response && err?.message === 'Network Error';
+      const serverMsg = err?.response?.data?.message;
+
+      if (isTimeout || isNetwork) {
+        setError(
+          'Connection timed out or network interrupted while generating the invoice. Your entered items and customer details are preserved — click Generate Bill again to safely retry without duplicating.'
+        );
+      } else {
+        setError(
+          serverMsg || err?.message || 'Failed to generate invoice. Your bill items are preserved — please retry.'
+        );
+      }
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -261,7 +447,9 @@ export const PosPage: React.FC = () => {
             </div>
           </div>
           <p className="text-[11px] text-slate-300 pt-1">
-            Shop No. 12-14, Green Park Main Road, City Center • Mobile: <strong className="text-white">9890256419</strong> • Email: <strong className="text-white">deepebiketoy@gmail.com</strong>
+            Near Datta Mandir, Ward Road, Morshi, Maharashtra - 444905 • Mobile:{' '}
+            <strong className="text-white">9890256419</strong> • Email:{' '}
+            <strong className="text-white">deepebiketoy@gmail.com</strong>
           </p>
         </div>
 
@@ -269,8 +457,70 @@ export const PosPage: React.FC = () => {
           <div className="bg-slate-800/80 border border-slate-700 p-2.5 rounded-xl text-right">
             <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Date & Time</p>
             <p className="text-xs font-mono font-bold text-orange-400">
-              {new Date().toLocaleDateString('en-IN')} {new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              {new Date().toLocaleDateString('en-IN')}{' '}
+              {new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
             </p>
+          </div>
+        </div>
+      </div>
+
+      {/* 2. GST & TAX CONFIGURATION BAR */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {/* Pricing Mode Display (Strictly GST Exclusive) */}
+        <div className="p-4 bg-white dark:bg-navy-850 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-2">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Percent className="w-4 h-4 text-orange-500" />
+              <label className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
+                Pricing Policy: GST EXCLUSIVE (Base Price)
+              </label>
+            </div>
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 font-bold">
+              Base Price + Tax On Top
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Entered product price is treated as <strong>Base Taxable Price</strong>. GST is never extracted from the price; it is calculated and added directly on top.
+          </p>
+        </div>
+
+        {/* Supply Type: Intra-State vs Inter-State */}
+        <div className="p-4 bg-white dark:bg-navy-850 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-2">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Globe2 className="w-4 h-4 text-blue-500" />
+              <label className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
+                Supply / GST Jurisdiction
+              </label>
+            </div>
+            <span className="text-[10px] text-slate-400">
+              {supplyType === 'INTRA_STATE' ? 'Intra-State: CGST (50%) + SGST (50%)' : 'Inter-State: IGST (100%)'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => handleSupplyTypeChange('INTRA_STATE')}
+              className={`py-2 px-3 rounded-xl text-xs font-bold transition-all border ${
+                supplyType === 'INTRA_STATE'
+                  ? 'bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-600/20'
+                  : 'bg-slate-50 dark:bg-navy-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              Intra-State (CGST + SGST)
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSupplyTypeChange('INTER_STATE')}
+              className={`py-2 px-3 rounded-xl text-xs font-bold transition-all border ${
+                supplyType === 'INTER_STATE'
+                  ? 'bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-600/20'
+                  : 'bg-slate-50 dark:bg-navy-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              Inter-State (IGST)
+            </button>
           </div>
         </div>
       </div>
@@ -282,7 +532,14 @@ export const PosPage: React.FC = () => {
         </div>
       )}
 
-      {/* 2. SIMPLE BILLING INPUT SECTION (Only Product Name & Price required) */}
+      {successMessage && (
+        <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2">
+          <Check className="w-4 h-4 flex-shrink-0" />
+          <span>{successMessage}</span>
+        </div>
+      )}
+
+      {/* 3. FAST ADD PRODUCT SECTION */}
       <div className="p-5 bg-white dark:bg-navy-850 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
         <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-center gap-2">
@@ -292,13 +549,13 @@ export const PosPage: React.FC = () => {
             </h3>
           </div>
           <span className="text-[11px] text-slate-400">
-            Quantity defaults to 1 • Automatic GST & Total Calculation
+            Mode: <strong className="text-orange-500">GST Exclusive (Base Price)</strong> • GST added on top
           </span>
         </div>
 
         <form onSubmit={handleAddProduct} className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
           {/* Product Name Input */}
-          <div className="md:col-span-6 relative">
+          <div className="md:col-span-5 relative">
             <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
               Product Name <span className="text-orange-500">*</span>
             </label>
@@ -308,38 +565,46 @@ export const PosPage: React.FC = () => {
               required
               value={productNameInput}
               onChange={(e) => handleProductNameChange(e.target.value)}
-              placeholder="Enter product name (e.g. Deep Thunder Pro E-Bike 250W, Kids Mercedes Car...)"
+              placeholder="e.g. Deep Thunder Pro E-Bike 250W..."
               className="w-full px-3.5 py-2.5 text-xs bg-slate-50 dark:bg-navy-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 font-semibold focus:outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500"
             />
 
             {/* Smart Autocomplete Dropdown */}
             {showSuggestions && filteredSuggestions.length > 0 && (
               <div className="absolute left-0 right-0 top-full mt-1 bg-white dark:bg-navy-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-20 overflow-hidden divide-y divide-slate-100 dark:divide-slate-700">
-                {filteredSuggestions.map((prod) => (
-                  <div
-                    key={prod.id}
-                    onClick={() => handleSelectSuggestion(prod)}
-                    className="p-2.5 hover:bg-slate-50 dark:hover:bg-navy-900 cursor-pointer flex items-center justify-between text-xs transition-colors"
-                  >
-                    <div>
-                      <p className="font-bold text-slate-900 dark:text-white">{prod.name}</p>
-                      <p className="text-[10px] text-slate-400">
-                        {prod.productCode} • {prod.category?.name} • Stock: {prod.availableQuantity}
-                      </p>
+                {filteredSuggestions.map((prod) => {
+                  const gstAmt = prod.gstAmount !== undefined && prod.gstAmount !== null ? prod.gstAmount : 0;
+                  const itemFinal = prod.sellingPrice + gstAmt;
+
+                  return (
+                    <div
+                      key={prod.id}
+                      onClick={() => handleSelectSuggestion(prod)}
+                      className="p-2.5 hover:bg-slate-50 dark:hover:bg-navy-900 cursor-pointer flex items-center justify-between text-xs transition-colors"
+                    >
+                      <div>
+                        <p className="font-bold text-slate-900 dark:text-white">{prod.name}</p>
+                        <p className="text-[10px] text-slate-400">
+                          {prod.productCode} • {prod.category?.name || 'Item'} • Stock: {prod.availableQuantity} • Base: ₹{prod.sellingPrice.toLocaleString()} + GST: ₹{gstAmt.toLocaleString()}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <span className="font-extrabold text-orange-600 dark:text-orange-400 block">
+                          ₹ {itemFinal.toLocaleString()}
+                        </span>
+                        <span className="text-[9px] text-slate-400">Final (Incl. GST)</span>
+                      </div>
                     </div>
-                    <span className="font-extrabold text-orange-600 dark:text-orange-400">
-                      ₹ {prod.sellingPrice.toLocaleString()}
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
 
-          {/* Price Input */}
+          {/* Selling Price (Base Price) Input */}
           <div className="md:col-span-3">
             <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
-              Price (₹) <span className="text-orange-500">*</span>
+              Base Price (₹) <span className="text-orange-500">*</span>
             </label>
             <input
               ref={priceInputRef}
@@ -348,26 +613,43 @@ export const PosPage: React.FC = () => {
               required
               value={priceInput}
               onChange={(e) => setPriceInput(e.target.value)}
-              placeholder="e.g. 38500"
+              placeholder="e.g. 55000"
               className="w-full px-3.5 py-2.5 text-xs bg-slate-50 dark:bg-navy-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 font-mono font-bold focus:outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500"
             />
           </div>
 
-          {/* GST % */}
-          <div className="md:col-span-1">
-            <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
-              GST %
-            </label>
-            <select
-              value={gstRateInput}
-              onChange={(e) => setGstRateInput(parseFloat(e.target.value))}
-              className="w-full px-2 py-2.5 text-xs bg-slate-50 dark:bg-navy-900 border border-slate-200 dark:border-slate-700 rounded-xl font-bold focus:outline-none"
-            >
-              <option value="5">5%</option>
-              <option value="12">12%</option>
-              <option value="18">18%</option>
-              <option value="0">0%</option>
-            </select>
+          {/* GST Amount (₹) - Manual Entry & Quick Calc */}
+          <div className="md:col-span-2">
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                GST Amount (₹) <span className="text-orange-500">*</span>
+              </label>
+              <div className="flex gap-1">
+                {[0, 5, 12, 18, 28].map((pct) => (
+                  <button
+                    key={pct}
+                    type="button"
+                    onClick={() => {
+                      const p = parseFloat(priceInput) || 0;
+                      const calcGst = p > 0 ? Math.round(((p * pct) / 100) * 100) / 100 : 0;
+                      setGstAmountInput(String(calcGst));
+                    }}
+                    className="text-[9px] px-1 py-0.5 rounded font-mono font-bold bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-orange-400 hover:text-white"
+                  >
+                    {pct}%
+                  </button>
+                ))}
+              </div>
+            </div>
+            <input
+              type="number"
+              step="0.01"
+              min="0"
+              value={gstAmountInput}
+              onChange={(e) => setGstAmountInput(e.target.value)}
+              placeholder="e.g. 1000"
+              className="w-full px-3 py-2.5 text-xs bg-slate-50 dark:bg-navy-900 border border-slate-200 dark:border-slate-700 rounded-xl font-mono font-bold text-amber-600 dark:text-amber-400 focus:outline-none focus:border-orange-500"
+            />
           </div>
 
           {/* Add Product Button */}
@@ -377,13 +659,54 @@ export const PosPage: React.FC = () => {
               className="w-full py-2.5 px-4 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-black text-xs shadow-md shadow-orange-600/30 transition-all flex items-center justify-center gap-1.5"
             >
               <Plus className="w-4 h-4" />
-              <span>Add Product</span>
+              <span>Add to Bill</span>
             </button>
           </div>
         </form>
+
+        {/* Live Calculation Preview Banner */}
+        {parsedPrice > 0 && (
+          <div className="p-3 bg-slate-50 dark:bg-navy-900 rounded-xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between text-xs font-mono">
+            <span className="text-slate-500 font-bold">
+              Live Preview:
+            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <span>
+                Base Price: <strong className="text-slate-900 dark:text-white">₹ {parsedPrice.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</strong>
+              </span>
+              <span>+</span>
+              <span>
+                GST Amount: <strong className="text-amber-600 dark:text-amber-400">₹ {parsedGstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</strong>
+              </span>
+              <span>=</span>
+              <span>
+                Final Unit Price:{' '}
+                <strong className="text-orange-600 dark:text-orange-400 text-sm">
+                  ₹ {(parsedPrice + parsedGstAmount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                </strong>
+              </span>
+              <span className="text-slate-300 dark:text-slate-700">|</span>
+              {supplyType === 'INTRA_STATE' ? (
+                <>
+                  <span>
+                    CGST: <strong className="text-amber-600 dark:text-amber-400">₹ {livePreview.cgstAmount.toFixed(2)}</strong>
+                  </span>
+                  <span>+</span>
+                  <span>
+                    SGST: <strong className="text-amber-600 dark:text-amber-400">₹ {livePreview.sgstAmount.toFixed(2)}</strong>
+                  </span>
+                </>
+              ) : (
+                <span>
+                  IGST: <strong className="text-blue-600 dark:text-blue-400">₹ {livePreview.igstAmount.toFixed(2)}</strong>
+                </span>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* 3. OPTIONAL CUSTOMER DETAILS (Customer Name, Mobile, Address) */}
+      {/* 4. OPTIONAL CUSTOMER DETAILS */}
       <div className="p-4 bg-white dark:bg-navy-850 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
         <div className="flex items-center justify-between pb-2 mb-3 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-center gap-2">
@@ -426,14 +749,14 @@ export const PosPage: React.FC = () => {
               type="text"
               value={customerAddress}
               onChange={(e) => setCustomerAddress(e.target.value)}
-              placeholder="Address (Optional)"
+              placeholder="Address / State (Optional)"
               className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-navy-900 border rounded-xl"
             />
           </div>
         </div>
       </div>
 
-      {/* 4. CURRENT BILL ITEMS TABLE */}
+      {/* 5. CURRENT BILL ITEMS TABLE */}
       <div className="bg-white dark:bg-navy-850 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-navy-900/50">
           <div className="flex items-center gap-2">
@@ -457,7 +780,7 @@ export const PosPage: React.FC = () => {
             <ShoppingBag className="w-12 h-12 mx-auto stroke-1 text-slate-300 dark:text-slate-700" />
             <p className="font-semibold text-sm">No items added to current bill</p>
             <p className="text-xs">
-              Type Product Name & Price above and click <strong>Add Product</strong>
+              Type Product Name & Price above and click <strong>Add to Bill</strong>
             </p>
           </div>
         ) : (
@@ -465,27 +788,44 @@ export const PosPage: React.FC = () => {
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-100 dark:bg-navy-900 text-slate-500 dark:text-slate-400 uppercase font-bold border-b border-slate-200 dark:border-slate-800">
                 <tr>
-                  <th className="py-2.5 px-3 text-center w-12">Sr.</th>
-                  <th className="py-2.5 px-4">Product / Description</th>
-                  <th className="py-2.5 px-3 text-center w-24">HSN Code</th>
-                  <th className="py-2.5 px-3 text-center w-28">Qty</th>
-                  <th className="py-2.5 px-4 text-right w-28">Unit Price (₹)</th>
-                  <th className="py-2.5 px-3 text-center w-20">GST %</th>
-                  <th className="py-2.5 px-4 text-right w-32">Total Amount (₹)</th>
-                  <th className="py-2.5 px-3 text-center w-14">Action</th>
+                  <th className="py-2.5 px-3 text-center w-10">Sr.</th>
+                  <th className="py-2.5 px-3">Product / Description</th>
+                  <th className="py-2.5 px-2 text-center w-16">HSN</th>
+                  <th className="py-2.5 px-2 text-right w-28">Base Price (₹)</th>
+                  <th className="py-2.5 px-2 text-right w-28">GST Amount (₹)</th>
+                  <th className="py-2.5 px-2 text-center w-24">Quantity</th>
+                  <th className="py-2.5 px-3 text-right w-24">Subtotal (₹)</th>
+                  <th className="py-2.5 px-3 text-right w-28">Total GST (₹)</th>
+                  <th className="py-2.5 px-3 text-right w-28">Total Amount (₹)</th>
+                  <th className="py-2.5 px-2 text-center w-12">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {items.map((item, idx) => (
                   <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-navy-900/40">
                     <td className="py-3 px-3 text-center font-bold text-slate-400">{idx + 1}</td>
-                    <td className="py-3 px-4 font-bold text-slate-900 dark:text-white">
-                      {item.name}
+                    <td className="py-3 px-3 font-bold text-slate-900 dark:text-white">{item.name}</td>
+                    <td className="py-3 px-2 text-center text-slate-500 font-mono">{item.hsnCode || '8711'}</td>
+                    <td className="py-3 px-2 text-right">
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={item.unitPrice}
+                        onChange={(e) => handleUpdatePrice(item.id, parseFloat(e.target.value) || 0)}
+                        className="w-24 px-1.5 py-1 text-right text-xs bg-slate-50 dark:bg-navy-900 border rounded font-mono font-bold"
+                      />
                     </td>
-                    <td className="py-3 px-3 text-center text-slate-500 font-mono">
-                      {item.hsnCode || '8711'}
+                    <td className="py-3 px-2 text-right">
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={item.gstAmount}
+                        onChange={(e) => handleUpdateGstAmount(item.id, parseFloat(e.target.value) || 0)}
+                        className="w-20 px-1.5 py-1 text-right text-xs bg-slate-50 dark:bg-navy-900 border rounded font-mono font-bold text-amber-600 dark:text-amber-400"
+                      />
                     </td>
-                    <td className="py-3 px-3 text-center">
+                    <td className="py-3 px-2 text-center">
                       <div className="inline-flex items-center gap-1 border border-slate-300 dark:border-slate-700 rounded-lg p-0.5">
                         <button
                           type="button"
@@ -494,7 +834,7 @@ export const PosPage: React.FC = () => {
                         >
                           -
                         </button>
-                        <span className="w-6 text-center font-bold text-slate-900 dark:text-white">
+                        <span className="w-5 text-center font-bold text-slate-900 dark:text-white">
                           {item.quantity}
                         </span>
                         <button
@@ -506,25 +846,28 @@ export const PosPage: React.FC = () => {
                         </button>
                       </div>
                     </td>
-                    <td className="py-3 px-4 text-right">
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={item.unitPrice}
-                        onChange={(e) => handleUpdatePrice(item.id, parseFloat(e.target.value) || 0)}
-                        className="w-24 px-2 py-1 text-right text-xs bg-slate-50 dark:bg-navy-900 border rounded font-mono font-bold"
-                      />
+                    <td className="py-3 px-3 text-right font-mono font-semibold text-slate-700 dark:text-slate-300">
+                      ₹ {item.taxableAmount.toFixed(2)}
                     </td>
-                    <td className="py-3 px-3 text-center text-slate-500 font-medium">
-                      {item.gstRate}%
+                    <td className="py-3 px-3 text-right font-mono text-amber-600 dark:text-amber-400">
+                      <div>₹ {item.taxAmount.toFixed(2)}</div>
+                      {supplyType === 'INTRA_STATE' ? (
+                        <div className="text-[10px] text-slate-400 font-normal">
+                          CGST: ₹{item.cgstAmount.toFixed(2)} + SGST: ₹{item.sgstAmount.toFixed(2)}
+                        </div>
+                      ) : (
+                        <div className="text-[10px] text-blue-500 font-normal">
+                          IGST: ₹{item.igstAmount.toFixed(2)}
+                        </div>
+                      )}
                     </td>
-                    <td className="py-3 px-4 text-right font-black text-slate-900 dark:text-white">
+                    <td className="py-3 px-3 text-right font-black text-slate-900 dark:text-white">
                       ₹ {item.totalPrice.toFixed(2)}
                     </td>
-                    <td className="py-3 px-3 text-center">
+                    <td className="py-3 px-2 text-center">
                       <button
                         onClick={() => handleRemoveItem(item.id)}
-                        className="p-1.5 text-slate-400 hover:text-rose-600 rounded transition-colors"
+                        className="p-1 text-slate-400 hover:text-rose-600 rounded transition-colors"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -537,10 +880,10 @@ export const PosPage: React.FC = () => {
         )}
       </div>
 
-      {/* 5. TOTAL SECTION & CHECKOUT */}
+      {/* 6. TOTAL SECTION & CHECKOUT */}
       {items.length > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
-          {/* Left Column: Amount in Words & Payment Method */}
+          {/* Left Column: Amount in Words, Discount, Payment Method */}
           <div className="md:col-span-7 bg-white dark:bg-navy-850 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
             <div>
               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
@@ -549,6 +892,22 @@ export const PosPage: React.FC = () => {
               <p className="text-sm font-bold text-slate-900 dark:text-white mt-1">
                 {numberToIndianWords(grandTotal)}
               </p>
+            </div>
+
+            {/* Overall Bill Discount */}
+            <div className="p-3 bg-slate-50 dark:bg-navy-900 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-between">
+              <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                Overall Bill Discount (₹):
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={overallDiscountInput}
+                onChange={(e) => setOverallDiscountInput(e.target.value)}
+                placeholder="0.00"
+                className="w-32 px-3 py-1.5 text-right text-xs bg-white dark:bg-navy-800 border rounded-xl font-mono font-bold"
+              />
             </div>
 
             <div>
@@ -604,33 +963,68 @@ export const PosPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Right Column: Breakdown & Big Generate Button */}
+          {/* Right Column: GST Breakdown & Big Generate Button */}
           <div className="md:col-span-5 bg-white dark:bg-navy-850 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-3 flex flex-col justify-between">
             <div className="space-y-2 text-xs">
               <div className="flex justify-between text-slate-500">
-                <span>Subtotal:</span>
-                <span className="font-semibold text-slate-900 dark:text-white">₹ {subtotal.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between text-slate-500">
-                <span>Taxable Amount:</span>
-                <span className="font-semibold text-slate-900 dark:text-white">₹ {taxableAmount.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between text-slate-500">
-                <span>CGST (Central Tax):</span>
-                <span className="font-semibold text-slate-900 dark:text-white">₹ {cgst.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between text-slate-500">
-                <span>SGST (State Tax):</span>
-                <span className="font-semibold text-slate-900 dark:text-white">₹ {sgst.toFixed(2)}</span>
+                <span>Taxable Subtotal:</span>
+                <span className="font-semibold text-slate-900 dark:text-white">
+                  ₹ {taxableSubtotal.toFixed(2)}
+                </span>
               </div>
 
+              {isInterState ? (
+                <div className="flex justify-between text-slate-500">
+                  <span>IGST (Integrated Tax 100%):</span>
+                  <span className="font-semibold text-blue-600 dark:text-blue-400">
+                    ₹ {igst.toFixed(2)}
+                  </span>
+                </div>
+              ) : (
+                <>
+                  <div className="flex justify-between text-slate-500">
+                    <span>CGST (Central Tax 50%):</span>
+                    <span className="font-semibold text-amber-600 dark:text-amber-400">
+                      ₹ {cgst.toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-slate-500">
+                    <span>SGST (State Tax 50%):</span>
+                    <span className="font-semibold text-amber-600 dark:text-amber-400">
+                      ₹ {sgst.toFixed(2)}
+                    </span>
+                  </div>
+                </>
+              )}
+
+              {overallDiscount > 0 && (
+                <div className="flex justify-between text-slate-500">
+                  <span>Discount:</span>
+                  <span className="font-semibold text-rose-600">
+                    (-) ₹ {overallDiscount.toFixed(2)}
+                  </span>
+                </div>
+              )}
+
               <div className="pt-3 border-t border-slate-200 dark:border-slate-700 flex justify-between items-center">
-                <span className="text-sm font-black text-slate-900 dark:text-white">GRAND TOTAL</span>
+                <div>
+                  <span className="text-sm font-black text-slate-900 dark:text-white block">GRAND TOTAL</span>
+                  <span className="text-[10px] text-slate-400">
+                    {isInterState ? 'Includes IGST' : 'Includes CGST + SGST'}
+                  </span>
+                </div>
                 <span className="text-2xl font-black text-orange-600 dark:text-orange-400">
-                  ₹ {grandTotal.toLocaleString()}
+                  ₹ {grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                 </span>
               </div>
             </div>
+
+            {error && (
+              <div className="mt-2 p-2.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-xl text-rose-700 dark:text-rose-300 text-xs flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+            )}
 
             <button
               onClick={handleGenerateBill}
@@ -642,7 +1036,7 @@ export const PosPage: React.FC = () => {
               ) : (
                 <>
                   <Check className="w-5 h-5" />
-                  <span>GENERATE BILL (₹ {grandTotal.toLocaleString()})</span>
+                  <span>GENERATE BILL (₹ {grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })})</span>
                 </>
               )}
             </button>

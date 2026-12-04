@@ -71,20 +71,56 @@ function resolveSqliteUrl(rawUrl: string): string {
   return `file:${path.resolve(__dirname, '../../prisma/deep_pos.db')}`;
 }
 
+function ensurePostgresPoolParams(rawUrl: string): string {
+  if (!rawUrl || !isPostgresUrl(rawUrl) || rawUrl.includes('unconfigured:missing')) {
+    return rawUrl;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.hostname.includes('-pooler') && !parsed.searchParams.has('pgbouncer')) {
+      parsed.searchParams.set('pgbouncer', 'true');
+    }
+    if (!parsed.searchParams.has('connect_timeout')) {
+      parsed.searchParams.set('connect_timeout', '15');
+    }
+    if (!parsed.searchParams.has('pool_timeout')) {
+      parsed.searchParams.set('pool_timeout', '20');
+    }
+    if (!parsed.searchParams.has('connection_limit')) {
+      parsed.searchParams.set('connection_limit', process.env.VERCEL ? '5' : '10');
+    }
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
 const resolvedUrl = isPostgres
-  ? (effectivePostgresUrl || 'postgresql://unconfigured:missing@localhost:5432/neondb')
+  ? ensurePostgresPoolParams(effectivePostgresUrl || 'postgresql://unconfigured:missing@localhost:5432/neondb')
   : resolveSqliteUrl(rawDb || 'file:./deep_pos.db');
 
 export const isUsingPostgres = isPostgres;
 
-export const prisma = (isPostgres
-  ? new PostgresPrismaClient({
-      datasources: { db: { url: resolvedUrl } },
-      log: ENV.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
-    })
-  : new SQLitePrismaClient({
-      datasources: { db: { url: resolvedUrl } },
-      log: ENV.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
-    })) as unknown as SQLitePrismaClient;
+const globalForPrisma = globalThis as unknown as {
+  __deepPosPrisma?: SQLitePrismaClient;
+};
+
+function createPrismaClient(): SQLitePrismaClient {
+  return (isPostgres
+    ? new PostgresPrismaClient({
+        datasources: { db: { url: resolvedUrl } },
+        log: ENV.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
+      })
+    : new SQLitePrismaClient({
+        datasources: { db: { url: resolvedUrl } },
+        log: ENV.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
+      })) as unknown as SQLitePrismaClient;
+}
+
+export const prisma = globalForPrisma.__deepPosPrisma ?? createPrismaClient();
+
+if (!globalForPrisma.__deepPosPrisma) {
+  globalForPrisma.__deepPosPrisma = prisma;
+}
 
 export default prisma;

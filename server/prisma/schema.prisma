@@ -98,6 +98,7 @@ model Product {
   purchasePrice     Float                 @default(0.0)
   sellingPrice      Float                 @default(0.0)
   gstRate           Float                 @default(0.0) // 0%, 5%, 12%, 18%, 28%
+  gstAmount         Float                 @default(0.0) // Fixed/manual GST Amount in ₹
   availableQuantity Int                   @default(0)
   minStockLevel     Int                   @default(3)
   imageUrl          String?

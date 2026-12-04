@@ -151,20 +151,27 @@ export const initialSetup = async (req: Request, res: Response) => {
  */
 export const login = async (req: Request, res: Response) => {
   try {
-    const { username, password, expectedRole } = req.body;
+    const rawIdentifier = (req.body.username || req.body.email || '').trim();
+    const { password, expectedRole } = req.body;
 
-    if (!username || !password) {
+    if (!rawIdentifier || !password) {
       return res.status(400).json({
         success: false,
-        message: 'Username and password are required',
+        message: 'Username or email and password are required',
       });
     }
 
-    const trimmedIdentifier = username.trim();
+    const trimmedIdentifier = rawIdentifier;
+    const lowerIdentifier = rawIdentifier.toLowerCase();
 
     const user = await prisma.user.findFirst({
       where: {
-        OR: [{ username: trimmedIdentifier }, { email: trimmedIdentifier }],
+        OR: [
+          { username: trimmedIdentifier },
+          { username: lowerIdentifier },
+          { email: trimmedIdentifier },
+          { email: lowerIdentifier },
+        ],
       },
       include: {
         role: {

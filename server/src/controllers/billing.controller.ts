@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import prisma from '../config/prisma';
-import { BillingService } from '../services/billing.service';
+import { BillingService, IdempotencyConflictError } from '../services/billing.service';
 import { PdfService } from '../services/pdf.service';
 import { logAudit } from '../services/audit.service';
 
@@ -10,12 +10,24 @@ export const createBill = async (req: Request, res: Response) => {
       customerId,
       customerName,
       customerPhone,
+      customerAddress,
       items,
       discountAmount,
       paymentMethod,
       amountReceived,
       notes,
+      pricingMode,
+      isInterState,
+      idempotencyKey,
     } = req.body;
+
+    const headerIdemKey = req.header('Idempotency-Key') || req.header('x-idempotency-key');
+    const resolvedIdempotencyKey =
+      typeof idempotencyKey === 'string' && idempotencyKey.trim()
+        ? idempotencyKey.trim()
+        : typeof headerIdemKey === 'string' && headerIdemKey.trim()
+          ? headerIdemKey.trim()
+          : undefined;
 
     if (!items || !Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ success: false, message: 'Sale must have at least one product line' });
@@ -29,12 +41,16 @@ export const createBill = async (req: Request, res: Response) => {
       customerId,
       customerName,
       customerPhone,
+      customerAddress,
       items,
       discountAmount: discountAmount ? parseFloat(discountAmount) : 0,
       paymentMethod,
-      amountReceived: amountReceived ? parseFloat(amountReceived) : 0,
+      amountReceived: amountReceived !== undefined && amountReceived !== '' ? parseFloat(amountReceived) : undefined,
       notes,
+      pricingMode,
+      isInterState: !!isInterState,
       createdById: req.user!.id,
+      idempotencyKey: resolvedIdempotencyKey,
     });
 
     await logAudit({
@@ -55,10 +71,22 @@ export const createBill = async (req: Request, res: Response) => {
       data: sale,
     });
   } catch (error: any) {
-    console.error('Error generating bill:', error);
-    return res.status(400).json({
+    console.error('Error generating bill:', error?.message || error);
+    if (error instanceof IdempotencyConflictError || error?.statusCode === 409) {
+      return res.status(409).json({
+        success: false,
+        message: error.message,
+      });
+    }
+    const isTxTimeout =
+      error?.code === 'P2028' ||
+      String(error?.message || '').toLowerCase().includes('transaction already closed');
+    const statusCode = isTxTimeout ? 503 : 400;
+    return res.status(statusCode).json({
       success: false,
-      message: error.message || 'Failed to generate bill',
+      message: isTxTimeout
+        ? 'Database took too long to process the bill. No invoice was created and no stock was deducted. Please try again.'
+        : error?.message || 'Failed to generate bill',
     });
   }
 };
@@ -156,23 +184,30 @@ export const cancelBill = async (req: Request, res: Response) => {
     const { reason } = req.body;
 
     if (!reason || !reason.trim()) {
-      return res.status(400).json({ success: false, message: 'Cancellation reason is required' });
+      return res.status(400).json({ success: false, message: 'Cancellation/deletion reason is required' });
     }
 
     const updatedSale = await BillingService.cancelSale(id, reason.trim(), req.user!.id);
 
     await logAudit({
       userId: req.user?.id,
-      action: 'CANCEL_SALE',
+      action: 'DELETE_INVOICE',
       entityName: 'Sale',
       entityId: id,
-      newValues: { reason, status: 'CANCELLED' },
+      newValues: {
+        invoiceNumber: updatedSale.invoiceNumber,
+        grandTotal: updatedSale.grandTotal,
+        reason: reason.trim(),
+        status: 'CANCELLED',
+        deletedBy: req.user?.username || req.user?.fullName,
+        timestamp: new Date().toISOString(),
+      },
       ipAddress: req.ip,
     });
 
     return res.json({
       success: true,
-      message: 'Invoice cancelled successfully and inventory restored',
+      message: `Invoice #${updatedSale.invoiceNumber} deleted/cancelled successfully and inventory restored`,
       data: updatedSale,
     });
   } catch (error: any) {
@@ -219,6 +254,8 @@ export const printInvoicePdf = async (req: Request, res: Response) => {
       amountReceived: sale.amountReceived,
       changeAmount: sale.changeAmount,
       cashierName: sale.createdBy.fullName,
+      notes: sale.notes,
+      isInterState: !!sale.notes?.includes('[INTER_STATE]'),
     };
 
     PdfService.generateA4Invoice(res, invoiceData);

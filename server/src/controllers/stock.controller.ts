@@ -93,19 +93,17 @@ export const getStockMovements = async (req: Request, res: Response) => {
 
 export const adjustStock = async (req: Request, res: Response) => {
   try {
-    const { productId, adjustmentType, quantity, notes } = req.body;
+    const { productId, adjustmentType, quantity, newQuantity, notes, reason } = req.body;
 
-    if (!productId || !adjustmentType || quantity === undefined) {
+    if (!productId || !adjustmentType) {
       return res.status(400).json({
         success: false,
-        message: 'Product ID, Adjustment Type (ADD or SUBTRACT), and Quantity are required',
+        message: 'Product ID and Adjustment Type (ADD, REDUCE, or SET_EXACT) are required',
       });
     }
 
-    const qty = Math.abs(parseInt(quantity, 10));
-    if (qty <= 0) {
-      return res.status(400).json({ success: false, message: 'Quantity must be greater than zero' });
-    }
+    const normType = String(adjustmentType).toUpperCase();
+    const effectiveReason = (notes || reason || '').trim();
 
     const product = await prisma.product.findUnique({ where: { id: productId } });
     if (!product) {
@@ -115,9 +113,25 @@ export const adjustStock = async (req: Request, res: Response) => {
     const previousStock = product.availableQuantity;
     let newStock = previousStock;
     let moveType = 'ADJUSTMENT_ADD';
-    let movementQty = qty;
+    let movementQty = 0;
 
-    if (adjustmentType === 'SUBTRACT') {
+    if (normType === 'SET_EXACT' || normType === 'SET') {
+      const targetVal = newQuantity !== undefined ? newQuantity : quantity;
+      const target = parseInt(targetVal, 10);
+      if (isNaN(target) || target < 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Exact stock quantity must be a non-negative number (0 or greater).',
+        });
+      }
+      newStock = target;
+      movementQty = newStock - previousStock;
+      moveType = movementQty >= 0 ? 'ADJUSTMENT_ADD' : 'ADJUSTMENT_SUB';
+    } else if (normType === 'REDUCE' || normType === 'SUBTRACT') {
+      const qty = Math.abs(parseInt(quantity, 10));
+      if (isNaN(qty) || qty <= 0) {
+        return res.status(400).json({ success: false, message: 'Reduction quantity must be greater than zero.' });
+      }
       if (previousStock < qty) {
         return res.status(400).json({
           success: false,
@@ -127,9 +141,22 @@ export const adjustStock = async (req: Request, res: Response) => {
       newStock = previousStock - qty;
       moveType = 'ADJUSTMENT_SUB';
       movementQty = -qty;
-    } else {
+    } else if (normType === 'ADD') {
+      const qty = Math.abs(parseInt(quantity, 10));
+      if (isNaN(qty) || qty <= 0) {
+        return res.status(400).json({ success: false, message: 'Quantity to add must be greater than zero.' });
+      }
       newStock = previousStock + qty;
+      moveType = 'ADJUSTMENT_ADD';
+      movementQty = qty;
+    } else {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid adjustment type "${adjustmentType}". Supported types: ADD, REDUCE, SET_EXACT.`,
+      });
     }
+
+    const noteText = effectiveReason || `Manual stock adjustment (${normType}): ${previousStock} -> ${newStock}`;
 
     const updated = await prisma.$transaction(async (tx) => {
       const updatedProd = await tx.product.update({
@@ -140,20 +167,51 @@ export const adjustStock = async (req: Request, res: Response) => {
         },
       });
 
-      await tx.stockMovement.create({
+      const movement = await tx.stockMovement.create({
         data: {
           productId,
           movementType: moveType,
           quantity: movementQty,
           previousStock,
           newStock,
-          notes: notes?.trim() || `Manual stock adjustment (${adjustmentType})`,
+          notes: noteText,
           createdById: req.user!.id,
         },
       });
 
-      return updatedProd;
-    });
+      // Enqueue to syncQueue for offline/online synchronization
+      await tx.syncQueue.create({
+        data: {
+          entityName: 'StockMovement',
+          entityId: movement.id,
+          action: 'CREATE',
+          payload: JSON.stringify({
+            productId,
+            previousStock,
+            newStock,
+            movementQty,
+            moveType,
+            notes: noteText,
+          }),
+          status: 'PENDING',
+        },
+      });
+
+      await tx.syncQueue.create({
+        data: {
+          entityName: 'Product',
+          entityId: productId,
+          action: 'UPDATE',
+          payload: JSON.stringify({
+            availableQuantity: newStock,
+            status: newStock <= 0 ? 'OUT_OF_STOCK' : 'ACTIVE',
+          }),
+          status: 'PENDING',
+        },
+      });
+
+      return { updatedProd, movement };
+    }, { maxWait: 10000, timeout: 30000 });
 
     await logAudit({
       userId: req.user?.id,
@@ -161,16 +219,22 @@ export const adjustStock = async (req: Request, res: Response) => {
       entityName: 'Product',
       entityId: productId,
       oldValues: { availableQuantity: previousStock },
-      newValues: { availableQuantity: newStock, reason: notes },
+      newValues: { availableQuantity: newStock, reason: noteText, adjustmentType: normType },
       ipAddress: req.ip,
     });
 
     return res.json({
       success: true,
-      message: `Stock updated successfully. New stock: ${newStock}`,
-      data: updated,
+      message: `Stock for "${product.name}" successfully updated from ${previousStock} to ${newStock} units.`,
+      data: {
+        product: updated.updatedProd,
+        movement: updated.movement,
+        previousStock,
+        newStock,
+      },
     });
   } catch (error: any) {
+    console.error('adjustStock error:', error);
     return res.status(500).json({ success: false, message: error.message });
   }
 };

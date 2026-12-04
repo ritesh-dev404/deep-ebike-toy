@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { DashboardSummary } from '../types';
+import { DashboardSummary, PendingEmployeeRegistration } from '../types';
 import { StatCard } from '../components/common/StatCard';
 import { Badge } from '../components/common/Badge';
 import {
@@ -15,6 +15,12 @@ import {
   Eye,
   FileText,
   Clock,
+  UserCheck,
+  UserX,
+  CheckCircle2,
+  Phone,
+  Calendar,
+  RefreshCw,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -38,23 +44,103 @@ export const DashboardPage: React.FC<{ onNavigateToPos?: () => void }> = ({ onNa
   const [chartData, setChartData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
 
+  // Pending Employee Registrations state
+  const [pendingList, setPendingList] = useState<PendingEmployeeRegistration[]>([]);
+  const [isRefreshingPending, setIsRefreshingPending] = useState(false);
+  const [pendingFeedback, setPendingFeedback] = useState<string | null>(null);
+  const [processingIds, setProcessingIds] = useState<Record<string, boolean>>({});
+
   useEffect(() => {
     fetchDashboardData();
   }, []);
 
+  const fetchPendingRegistrations = async () => {
+    if (!isOwner) return;
+    setIsRefreshingPending(true);
+    try {
+      const res = await api.get('/users/pending-registrations');
+      if (res.data.success) {
+        setPendingList(res.data.data);
+      }
+    } catch (e) {
+      console.error('Failed to fetch pending registrations:', e);
+    } finally {
+      setIsRefreshingPending(false);
+    }
+  };
+
   const fetchDashboardData = async () => {
     setIsLoading(true);
     try {
-      const [sumRes, chartRes] = await Promise.all([
+      const promises: Promise<any>[] = [
         api.get('/reports/dashboard-summary'),
         api.get('/reports/charts?range=14d'),
-      ]);
-      if (sumRes.data.success) setSummary(sumRes.data.data);
+      ];
+      if (isOwner) {
+        promises.push(api.get('/users/pending-registrations'));
+      }
+
+      const [sumRes, chartRes, pendingRes] = await Promise.all(promises);
+      if (sumRes.data.success) {
+        setSummary(sumRes.data.data);
+        if (sumRes.data.data.pendingRegistrations) {
+          setPendingList(sumRes.data.data.pendingRegistrations);
+        }
+      }
       if (chartRes.data.success) setChartData(chartRes.data.data);
+      if (pendingRes?.data?.success) setPendingList(pendingRes.data.data);
     } catch (e) {
       console.error('Failed to fetch dashboard data:', e);
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleApprove = async (emp: PendingEmployeeRegistration) => {
+    if (
+      !window.confirm(
+        `Are you sure you want to approve and activate the employee account for ${emp.fullName} (@${emp.username})?`
+      )
+    ) {
+      return;
+    }
+
+    setProcessingIds((prev) => ({ ...prev, [emp.id]: true }));
+    try {
+      const res = await api.post(`/users/${emp.id}/approve`);
+      if (res.data.success) {
+        setPendingFeedback(`Account for ${emp.fullName} has been approved & activated successfully.`);
+        setPendingList((prev) => prev.filter((p) => p.id !== emp.id));
+        fetchDashboardData();
+      }
+    } catch (err: any) {
+      alert(err.response?.data?.message || err.message || 'Failed to approve employee');
+    } finally {
+      setProcessingIds((prev) => ({ ...prev, [emp.id]: false }));
+    }
+  };
+
+  const handleReject = async (emp: PendingEmployeeRegistration) => {
+    if (
+      !window.confirm(
+        `Are you sure you want to reject the registration request for ${emp.fullName} (@${emp.username})?`
+      )
+    ) {
+      return;
+    }
+
+    setProcessingIds((prev) => ({ ...prev, [emp.id]: true }));
+    try {
+      const res = await api.post(`/users/${emp.id}/reject`);
+      if (res.data.success) {
+        setPendingFeedback(`Registration for ${emp.fullName} (@${emp.username}) has been rejected.`);
+        setPendingList((prev) => prev.filter((p) => p.id !== emp.id));
+        fetchDashboardData();
+      }
+    } catch (err: any) {
+      alert(err.response?.data?.message || err.message || 'Failed to reject registration');
+    } finally {
+      setProcessingIds((prev) => ({ ...prev, [emp.id]: false }));
     }
   };
 
@@ -116,6 +202,132 @@ export const DashboardPage: React.FC<{ onNavigateToPos?: () => void }> = ({ onNa
           <span className="text-xs font-bold uppercase px-2.5 py-1 rounded bg-amber-200 text-amber-900 dark:bg-amber-800 dark:text-amber-100">
             Restock Required
           </span>
+        </div>
+      )}
+
+      {/* Pending Employee Registrations Section (Owner Only) */}
+      {isOwner && (
+        <div className="bg-white dark:bg-navy-850 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-500 border border-amber-500/20 flex items-center justify-center">
+                <UserCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                    Pending Employee Registrations
+                  </h3>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                      pendingList.length > 0
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300 animate-pulse'
+                        : 'bg-slate-100 text-slate-600 dark:bg-navy-900 dark:text-slate-400'
+                    }`}
+                  >
+                    {pendingList.length} Awaiting Approval
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Review staff registration requests and grant POS access
+                </p>
+              </div>
+            </div>
+
+            <button
+              onClick={fetchPendingRegistrations}
+              disabled={isRefreshingPending}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-50 dark:bg-navy-900 hover:bg-slate-100 dark:hover:bg-navy-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-all self-start sm:self-auto"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingPending ? 'animate-spin' : ''}`} />
+              <span>Refresh List</span>
+            </button>
+          </div>
+
+          {pendingFeedback && (
+            <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs flex items-center justify-between">
+              <span className="font-medium">{pendingFeedback}</span>
+              <button
+                onClick={() => setPendingFeedback(null)}
+                className="text-emerald-600 hover:text-emerald-800 dark:text-emerald-400 text-xs font-bold ml-2"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
+          {pendingList.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {pendingList.map((emp) => (
+                <div
+                  key={emp.id}
+                  className="p-4 rounded-xl bg-amber-50/40 dark:bg-navy-900/60 border border-amber-200/80 dark:border-amber-900/40 space-y-3 shadow-sm hover:border-amber-400 transition-all"
+                >
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <h4 className="font-bold text-sm text-slate-900 dark:text-white leading-tight">
+                        {emp.fullName}
+                      </h4>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 font-mono mt-0.5">
+                        @{emp.username}
+                      </p>
+                    </div>
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300/40">
+                      PENDING
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400 pt-2 border-t border-amber-100/80 dark:border-slate-800">
+                    <p className="flex items-center gap-2">
+                      <Phone className="w-3.5 h-3.5 text-slate-400" />
+                      <span className="font-medium text-slate-700 dark:text-slate-300">
+                        {emp.phone || 'No phone provided'}
+                      </span>
+                    </p>
+                    <p className="flex items-center gap-2">
+                      <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                      <span>
+                        {new Date(emp.createdAt).toLocaleDateString()} at{' '}
+                        {new Date(emp.createdAt).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-2 border-t border-amber-100/80 dark:border-slate-800">
+                    <button
+                      onClick={() => handleApprove(emp)}
+                      disabled={Boolean(processingIds[emp.id])}
+                      className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition-all disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>{processingIds[emp.id] ? 'Approving...' : 'Approve & Activate'}</span>
+                    </button>
+                    <button
+                      onClick={() => handleReject(emp)}
+                      disabled={Boolean(processingIds[emp.id])}
+                      className="flex items-center justify-center gap-1 py-2 px-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 font-bold text-xs border border-rose-200 dark:border-rose-800 transition-all disabled:opacity-50"
+                    >
+                      <UserX className="w-3.5 h-3.5" />
+                      <span>Reject</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="py-5 px-4 text-center rounded-xl bg-slate-50 dark:bg-navy-900/40 border border-dashed border-slate-200 dark:border-slate-800">
+              <CheckCircle2 className="w-6 h-6 text-emerald-500 mx-auto mb-1.5 opacity-80" />
+              <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                No Pending Employee Registrations
+              </p>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                All staff accounts are verified. New employee registrations from the portal will appear here for your review.
+              </p>
+            </div>
+          )}
         </div>
       )}
 

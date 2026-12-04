@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Sale } from '../../types';
-import { API_BASE_URL } from '../../api/client';
+import api from '../../api/client';
 import { Modal } from '../common/Modal';
 import { ThermalReceipt } from './ThermalReceipt';
 import { A4Invoice } from './A4Invoice';
@@ -27,6 +27,8 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
 }) => {
   const [format, setFormat] = useState<'a4' | 'thermal'>('a4');
   const [zoomMode, setZoomMode] = useState<'fit' | 'full'>('fit');
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
 
   if (!sale) return null;
 
@@ -34,8 +36,26 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     window.print();
   };
 
-  const handleDownloadPdf = () => {
-    window.open(`${API_BASE_URL}/billing/${sale.id}/pdf`, '_blank');
+  const handleDownloadPdf = async () => {
+    if (isDownloadingPdf) return;
+    setIsDownloadingPdf(true);
+    setPdfError(null);
+    try {
+      const res = await api.get(`/billing/${sale.id}/pdf`, { responseType: 'blob' });
+      const blob = new Blob([res.data], { type: 'application/pdf' });
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = `INVOICE_${sale.invoiceNumber}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+    } catch (err: any) {
+      setPdfError(err?.response?.data?.message || err?.message || 'Failed to download PDF invoice');
+    } finally {
+      setIsDownloadingPdf(false);
+    }
   };
 
   return (
@@ -125,13 +145,20 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
 
             <button
               onClick={handleDownloadPdf}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-navy-800 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors bg-white dark:bg-navy-800"
+              disabled={isDownloadingPdf}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-navy-800 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors bg-white dark:bg-navy-800 disabled:opacity-50"
             >
               <Download className="w-4 h-4 text-slate-600 dark:text-slate-300" />
-              <span>Download PDF</span>
+              <span>{isDownloadingPdf ? 'Preparing PDF...' : 'Download PDF'}</span>
             </button>
           </div>
         </div>
+
+        {pdfError && (
+          <div className="p-2.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-xl text-rose-700 dark:text-rose-300 text-xs font-semibold">
+            {pdfError}
+          </div>
+        )}
 
         {/* Invoice Preview Viewport */}
         <div

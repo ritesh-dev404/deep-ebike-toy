@@ -59,7 +59,7 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ sale }) => {
                 {serials.length > 0 && (
                   <tr>
                     <td colSpan={5} className="text-[9px] text-gray-700 italic pb-1">
-                      SN: {serials.join(', ')}
+                      Chassis Number: {serials.join(', ')}
                     </td>
                   </tr>
                 )}

@@ -257,7 +257,7 @@ export const A4Invoice: React.FC<A4InvoiceProps> = ({ sale }) => {
                           <div className="font-bold text-slate-900">{item.productName}</div>
                           {serials.length > 0 ? (
                             <div className="text-[8.5px] text-orange-600 font-semibold">
-                              Chassis/Serial: {serials.join(', ')}
+                              Chassis Number: {serials.join(', ')}
                             </div>
                           ) : (
                             <div className="text-[8.5px] text-slate-500">

@@ -11,6 +11,8 @@ export interface CreateSaleItemInput {
   gstRate?: number;
   discount?: number;
   serialNumbers?: string[];
+  chassisNumber?: string;
+  chassisNumbers?: string[];
   pricingMode?: 'EXCLUSIVE' | 'INCLUSIVE';
 }
 
@@ -57,6 +59,26 @@ const inFlightSaleRequests = new Map<
   { promise: Promise<any>; requestHash: string; createdById: string }
 >();
 
+function extractItemChassisNumbers(item: CreateSaleItemInput): string[] {
+  const collected: string[] = [];
+  if (Array.isArray(item.serialNumbers)) {
+    for (const s of item.serialNumbers) {
+      if (typeof s === 'string' && s.trim()) collected.push(s.trim());
+    }
+  }
+  if (Array.isArray(item.chassisNumbers)) {
+    for (const s of item.chassisNumbers) {
+      if (typeof s === 'string' && s.trim()) collected.push(s.trim());
+    }
+  }
+  if (typeof item.chassisNumber === 'string' && item.chassisNumber.trim()) {
+    for (const part of item.chassisNumber.split(',')) {
+      if (part.trim()) collected.push(part.trim());
+    }
+  }
+  return collected;
+}
+
 function computeBillingRequestHash(input: CreateSaleInput): string {
   const canonicalPayload = {
     createdById: input.createdById,
@@ -82,9 +104,7 @@ function computeBillingRequestHash(input: CreateSaleInput): string {
       gstRate: i.gstRate !== undefined && i.gstRate !== null ? Number(i.gstRate) : null,
       discount: Number(i.discount || 0),
       hsnCode: i.hsnCode || null,
-      serialNumbers: Array.isArray(i.serialNumbers)
-        ? [...i.serialNumbers].map((s) => s.trim()).filter(Boolean).sort()
-        : [],
+      serialNumbers: [...extractItemChassisNumbers(i)].sort(),
     })),
   };
 
@@ -309,6 +329,11 @@ export class BillingService {
           }
         }
 
+        // Concurrent request tried to claim the exact same chassis/serial number -> reject cleanly
+        if (isUniqueConstraintError(err, 'serialNumber')) {
+          throw new Error('This chassis number is already assigned to a sold vehicle and cannot be used again.');
+        }
+
         // Concurrent request raced for sequential invoiceNumber, new customer phone, or ad-hoc productCode ->
         // the entire failed transaction has rolled back cleanly; restart a fresh transaction with jitter.
         if (
@@ -406,26 +431,28 @@ export class BillingService {
         productMapByName.set(p.name.trim().toLowerCase(), p);
       }
 
-      // 2b. Batch Fetch Serial Numbers ONLY if any item includes serials
-      const requestedSerials = Array.from(
-        new Set(
-          input.items.flatMap((i) =>
-            Array.isArray(i.serialNumbers) ? i.serialNumbers.map((s) => s.trim()).filter(Boolean) : []
-          )
-        )
+      // 2b. Batch Fetch Serial/Chassis Numbers ONLY if any item includes chassis/serial values
+      const requestedChassis = Array.from(
+        new Set(input.items.flatMap((i) => extractItemChassisNumbers(i)))
       );
-      const availableSerialRecords =
-        requestedSerials.length > 0
+      const requestedChassisVariants = Array.from(
+        new Set(requestedChassis.flatMap((s) => [s, s.toUpperCase(), s.toLowerCase()]))
+      );
+      const existingSerialRecords =
+        requestedChassisVariants.length > 0
           ? await tx.productSerialNumber.findMany({
               where: {
-                serialNumber: { in: requestedSerials },
-                status: 'AVAILABLE',
+                OR: [
+                  { serialNumber: { in: requestedChassisVariants } },
+                  { chassisNumber: { in: requestedChassisVariants } },
+                ],
               },
             })
           : [];
-      const serialMapByCode = new Map<string, any>();
-      for (const s of availableSerialRecords) {
-        serialMapByCode.set(`${s.productId}:${s.serialNumber}`, s);
+      const serialRecordsByCode = new Map<string, any>();
+      for (const s of existingSerialRecords) {
+        if (s.serialNumber) serialRecordsByCode.set(s.serialNumber.trim().toLowerCase(), s);
+        if (s.chassisNumber) serialRecordsByCode.set(s.chassisNumber.trim().toLowerCase(), s);
       }
 
       // 2c. Batch Create Any Ad-Hoc Products Not Found in Catalog
@@ -512,6 +539,12 @@ export class BillingService {
       const preparedItems: any[] = [];
       const stockMovementRecords: any[] = [];
       const serialUpdateIds: string[] = [];
+      const manualSerialsToCreate: Array<{
+        productId: string;
+        serialNumber: string;
+        chassisNumber: string;
+      }> = [];
+      const seenChassisInBill = new Set<string>();
 
       // Tracks cumulative deduction per productId (handles duplicate product lines safely)
       const totalDeductByProductId = new Map<string, number>();
@@ -547,18 +580,57 @@ export class BillingService {
         runningStockByProductId.set(product.id, newRunningStock);
         totalDeductByProductId.set(product.id, (totalDeductByProductId.get(product.id) || 0) + qty);
 
-        // Validate serials if product is serial-tracked
-        if (product.isSerialTracked && Array.isArray(item.serialNumbers) && item.serialNumbers.length > 0) {
-          for (const rawSerial of item.serialNumbers) {
-            const sNum = rawSerial.trim();
-            if (!sNum) continue;
-            const foundObj = serialMapByCode.get(`${product.id}:${sNum}`);
-            if (!foundObj) {
+        // Validate chassis / serial numbers (supports both registered stock & manual unregistered entry)
+        const itemChassisList = extractItemChassisNumbers(item);
+        if (itemChassisList.length > 0) {
+          for (const chassis of itemChassisList) {
+            const normChassis = chassis.toLowerCase();
+            if (seenChassisInBill.has(normChassis)) {
               throw new Error(
-                `Serial/chassis number "${sNum}" is not available for "${product.name}" (already sold or invalid).`
+                `Duplicate chassis number "${chassis}" cannot be assigned to multiple vehicles in the same bill.`
               );
             }
-            serialUpdateIds.push(foundObj.id);
+            seenChassisInBill.add(normChassis);
+
+            const existingRec = serialRecordsByCode.get(normChassis);
+            if (existingRec) {
+              if (existingRec.status === 'SOLD' || existingRec.saleId) {
+                throw new Error(
+                  `Chassis number "${chassis}" is already assigned to a sold vehicle and cannot be used again.`
+                );
+              }
+              if (existingRec.productId !== product.id) {
+                throw new Error(
+                  `Chassis number "${chassis}" belongs to another product and cannot be assigned to "${product.name}".`
+                );
+              }
+              if (existingRec.status !== 'AVAILABLE') {
+                throw new Error(
+                  `Chassis number "${chassis}" is not available (status: ${existingRec.status}).`
+                );
+              }
+              serialUpdateIds.push(existingRec.id);
+            } else {
+              // Unregistered manual chassis number: ensure no legacy completed invoice already sold it
+              const legacySoldItem = await tx.saleItem.findFirst({
+                where: {
+                  serialNumbersJson: { contains: chassis },
+                  sale: { status: 'COMPLETED' },
+                },
+                select: { id: true },
+              });
+              if (legacySoldItem) {
+                throw new Error(
+                  `Chassis number "${chassis}" is already assigned to a sold vehicle and cannot be used again.`
+                );
+              }
+
+              manualSerialsToCreate.push({
+                productId: product.id,
+                serialNumber: chassis,
+                chassisNumber: chassis,
+              });
+            }
           }
         }
 
@@ -611,7 +683,7 @@ export class BillingService {
           gstRate: effectiveGstRate,
           taxAmount: Math.round(lineTax * 100) / 100,
           totalPrice: Math.round(lineTotal * 100) / 100,
-          serialNumbersJson: item.serialNumbers ? JSON.stringify(item.serialNumbers) : null,
+          serialNumbersJson: itemChassisList.length > 0 ? JSON.stringify(itemChassisList) : null,
         });
 
         stockMovementRecords.push({
@@ -705,7 +777,7 @@ export class BillingService {
         },
       });
 
-      // 6. Batch Update Serial Numbers to SOLD atomically (only if still AVAILABLE)
+      // 6. Batch Update Pre-Registered Serial/Chassis Numbers & Register Manual Chassis Numbers to SOLD atomically
       const uniqueSerialIds = Array.from(new Set(serialUpdateIds));
       if (uniqueSerialIds.length > 0) {
         const serialRes = await tx.productSerialNumber.updateMany({
@@ -720,9 +792,22 @@ export class BillingService {
         });
         if (serialRes.count !== uniqueSerialIds.length) {
           throw new Error(
-            'One or more selected serial/chassis numbers were already sold. Please refresh and try again.'
+            'One or more selected chassis/serial numbers were already sold. Please refresh and try again.'
           );
         }
+      }
+
+      if (manualSerialsToCreate.length > 0) {
+        await tx.productSerialNumber.createMany({
+          data: manualSerialsToCreate.map((m) => ({
+            productId: m.productId,
+            serialNumber: m.serialNumber,
+            chassisNumber: m.chassisNumber,
+            status: 'SOLD',
+            saleId: sale.id,
+            notes: `Chassis entered on POS invoice ${sale.invoiceNumber}`,
+          })),
+        });
       }
 
       // 7. Batch Create Stock Movement records (1 query instead of N queries)

@@ -173,7 +173,14 @@ export class PdfService {
       doc.font('Helvetica-Bold').fontSize(7.5);
       const nameHeight = doc.heightOfString(item.productName || '', { width: 165 });
       const serials = item.serialNumbers && item.serialNumbers.length > 0 ? item.serialNumbers : [];
-      const lineItemHeight = Math.max(18, Math.ceil(nameHeight) + 6 + (serials.length > 0 ? 10 : 0));
+      const chassisText = serials.length > 0 ? `Chassis Number: ${serials.join(', ')}` : '';
+      let chassisHeight = 0;
+      if (chassisText) {
+        doc.font('Helvetica').fontSize(6.5);
+        chassisHeight = Math.ceil(doc.heightOfString(chassisText, { width: 165 })) + 3;
+      }
+      doc.font('Helvetica-Bold').fontSize(7.5);
+      const lineItemHeight = Math.max(18, Math.ceil(nameHeight) + 6 + chassisHeight);
 
       // Paginate cleanly when items exceed single page height (e.g. 50 or 100 items)
       if (currentY + lineItemHeight > maxItemsY) {
@@ -194,9 +201,9 @@ export class PdfService {
       doc.fillColor('#1E293B').font('Helvetica-Bold').text(String(index + 1), 28, currentY, { width: 25, align: 'center' });
       doc.text(item.productName, 58, currentY, { width: 165 });
 
-      if (serials.length > 0) {
+      if (chassisText) {
         doc.fillColor('#EA580C').fontSize(6.5).font('Helvetica');
-        doc.text(`Chassis/Serial: ${serials.join(', ')}`, 58, currentY + Math.max(10, Math.ceil(nameHeight) + 1), { width: 165 });
+        doc.text(chassisText, 58, currentY + Math.max(10, Math.ceil(nameHeight) + 1), { width: 165 });
         doc.fillColor('#1E293B').fontSize(7.5);
       }
 

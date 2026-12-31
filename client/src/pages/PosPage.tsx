@@ -39,6 +39,7 @@ interface BillItem {
   taxAmount: number; // Total GST Amount = perUnitGst * quantity
   totalPrice: number; // Grand Total = Taxable Amount + Total GST
   hsnCode?: string;
+  chassisNumber?: string;
 }
 
 function createBillIdempotencyKey(): string {
@@ -56,6 +57,7 @@ export const PosPage: React.FC = () => {
   const [productNameInput, setProductNameInput] = useState<string>('');
   const [priceInput, setPriceInput] = useState<string>('');
   const [gstAmountInput, setGstAmountInput] = useState<string>('0');
+  const [chassisNumberInput, setChassisNumberInput] = useState<string>('');
 
   // Optional customer details
   const [customerName, setCustomerName] = useState<string>('');
@@ -187,11 +189,46 @@ export const PosPage: React.FC = () => {
     }
   };
 
+  const parseChassisNumbers = (raw?: string): string[] => {
+    if (!raw) return [];
+    return raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  };
+
+  const getUsedChassisSet = (excludeItemId?: string): Set<string> => {
+    const used = new Set<string>();
+    for (const item of items) {
+      if (excludeItemId && item.id === excludeItemId) continue;
+      for (const ch of parseChassisNumbers(item.chassisNumber)) {
+        used.add(ch.toUpperCase());
+      }
+    }
+    return used;
+  };
+
+  const getAvailableChassisOptions = (productId?: string, excludeItemId?: string): string[] => {
+    if (!productId) return [];
+    const prod = catalog.find((p) => p.id === productId);
+    if (!prod?.serialNumbers || prod.serialNumbers.length === 0) return [];
+    const used = getUsedChassisSet(excludeItemId);
+    return prod.serialNumbers
+      .map((sn) => (sn.chassisNumber || sn.serialNumber || '').trim())
+      .filter((val) => val.length > 0 && !used.has(val.toUpperCase()));
+  };
+
+  const matchedFastAddProduct = catalog.find(
+    (p) => p.name.toLowerCase() === productNameInput.trim().toLowerCase()
+  );
+  const availableFastAddChassis = getAvailableChassisOptions(matchedFastAddProduct?.id);
+
   const handleSelectSuggestion = (prod: Product) => {
     setProductNameInput(prod.name);
     setPriceInput(String(prod.sellingPrice));
     const gstAmt = prod.gstAmount !== undefined && prod.gstAmount !== null ? prod.gstAmount : 0;
     setGstAmountInput(String(gstAmt));
+    setChassisNumberInput('');
     setShowSuggestions(false);
     priceInputRef.current?.focus();
   };
@@ -222,6 +259,20 @@ export const PosPage: React.FC = () => {
       (p) => p.name.toLowerCase() === productNameInput.trim().toLowerCase()
     );
 
+    const enteredChassis = parseChassisNumbers(chassisNumberInput);
+    if (enteredChassis.length > 0) {
+      const usedInBill = getUsedChassisSet();
+      const seenHere = new Set<string>();
+      for (const ch of enteredChassis) {
+        const key = ch.toUpperCase();
+        if (seenHere.has(key) || usedInBill.has(key)) {
+          setError(`Duplicate Chassis Number "${ch}" is already added in this bill.`);
+          return;
+        }
+        seenHere.add(key);
+      }
+    }
+
     const newItem: BillItem = {
       id: `item-${Date.now()}-${Math.random()}`,
       productId: matchedProd?.id,
@@ -238,12 +289,14 @@ export const PosPage: React.FC = () => {
       taxAmount: calcs.taxAmount,
       totalPrice: calcs.totalPrice,
       hsnCode: matchedProd?.brand ? '8711' : '9503',
+      chassisNumber: enteredChassis.length > 0 ? enteredChassis.join(', ') : undefined,
     };
 
     setItems((prev) => [...prev, newItem]);
     setProductNameInput('');
     setPriceInput('');
     setGstAmountInput('0');
+    setChassisNumberInput('');
     setError(null);
     setShowSuggestions(false);
     productNameRef.current?.focus();
@@ -323,6 +376,12 @@ export const PosPage: React.FC = () => {
     );
   };
 
+  const handleUpdateChassis = (id: string, value: string) => {
+    setItems((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, chassisNumber: value } : item))
+    );
+  };
+
   const clearBill = () => {
     setItems([]);
     setCustomerName('');
@@ -331,6 +390,7 @@ export const PosPage: React.FC = () => {
     setAmountReceived('');
     setOverallDiscountInput('');
     setGstAmountInput('0');
+    setChassisNumberInput('');
     setError(null);
     setBillIdempotencyKey(createBillIdempotencyKey());
   };
@@ -367,6 +427,19 @@ export const PosPage: React.FC = () => {
       return;
     }
 
+    const seenChassis = new Set<string>();
+    for (const item of items) {
+      const itemChassis = parseChassisNumbers(item.chassisNumber);
+      for (const ch of itemChassis) {
+        const key = ch.toUpperCase();
+        if (seenChassis.has(key)) {
+          setError(`Chassis Number "${ch}" cannot be assigned to multiple items in the same bill.`);
+          return;
+        }
+        seenChassis.add(key);
+      }
+    }
+
     isSubmittingRef.current = true;
     setIsSubmitting(true);
     setError(null);
@@ -383,17 +456,21 @@ export const PosPage: React.FC = () => {
         discountAmount: overallDiscount,
         pricingMode: 'EXCLUSIVE',
         isInterState,
-        items: items.map((i) => ({
-          productId: i.productId,
-          productName: i.name,
-          quantity: i.quantity,
-          unitPrice: i.unitPrice,
-          gstAmount: i.gstAmount,
-          gstRate: i.gstRate,
-          discount: i.discount,
-          hsnCode: i.hsnCode,
-          pricingMode: 'EXCLUSIVE',
-        })),
+        items: items.map((i) => {
+          const itemChassis = parseChassisNumbers(i.chassisNumber);
+          return {
+            productId: i.productId,
+            productName: i.name,
+            quantity: i.quantity,
+            unitPrice: i.unitPrice,
+            gstAmount: i.gstAmount,
+            gstRate: i.gstRate,
+            discount: i.discount,
+            hsnCode: i.hsnCode,
+            pricingMode: 'EXCLUSIVE',
+            ...(itemChassis.length > 0 ? { serialNumbers: itemChassis } : {}),
+          };
+        }),
       };
 
       const res = await api.post('/billing', payload, {
@@ -662,6 +739,45 @@ export const PosPage: React.FC = () => {
               <span>Add to Bill</span>
             </button>
           </div>
+
+          {/* Optional Chassis Number Entry / Selection (E-Bikes) */}
+          <div className="md:col-span-12 flex flex-col sm:flex-row sm:items-center gap-2 pt-1">
+            <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider shrink-0">
+              Chassis Number <span className="font-normal text-slate-400">(Optional — E-Bikes):</span>
+            </label>
+            <div className="flex-1 flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                list="fast-add-chassis-options"
+                value={chassisNumberInput}
+                onChange={(e) => setChassisNumberInput(e.target.value)}
+                placeholder="Enter or select Chassis Number (leave blank for toys/accessories)..."
+                className="flex-1 px-3 py-1.5 text-xs bg-slate-50 dark:bg-navy-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 font-mono font-semibold focus:outline-none focus:border-orange-500"
+              />
+              <datalist id="fast-add-chassis-options">
+                {availableFastAddChassis.map((ch) => (
+                  <option key={ch} value={ch} />
+                ))}
+              </datalist>
+              {availableFastAddChassis.length > 0 && (
+                <select
+                  aria-label="Select registered chassis number"
+                  value={availableFastAddChassis.includes(chassisNumberInput.trim()) ? chassisNumberInput.trim() : ''}
+                  onChange={(e) => {
+                    if (e.target.value) setChassisNumberInput(e.target.value);
+                  }}
+                  className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-navy-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200 font-mono focus:outline-none focus:border-orange-500"
+                >
+                  <option value="">Select Registered ({availableFastAddChassis.length})</option>
+                  {availableFastAddChassis.map((ch) => (
+                    <option key={ch} value={ch}>
+                      {ch}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          </div>
         </form>
 
         {/* Live Calculation Preview Banner */}
@@ -801,10 +917,32 @@ export const PosPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {items.map((item, idx) => (
+                {items.map((item, idx) => {
+                  const rowChassisOptions = getAvailableChassisOptions(item.productId, item.id);
+                  return (
                   <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-navy-900/40">
                     <td className="py-3 px-3 text-center font-bold text-slate-400">{idx + 1}</td>
-                    <td className="py-3 px-3 font-bold text-slate-900 dark:text-white">{item.name}</td>
+                    <td className="py-3 px-3 font-bold text-slate-900 dark:text-white">
+                      <div>{item.name}</div>
+                      <div className="mt-1 flex items-center gap-1.5">
+                        <span className="text-[10px] font-semibold text-slate-400 uppercase shrink-0">
+                          Chassis:
+                        </span>
+                        <input
+                          type="text"
+                          list={`chassis-list-${item.id}`}
+                          value={item.chassisNumber || ''}
+                          onChange={(e) => handleUpdateChassis(item.id, e.target.value)}
+                          placeholder="Optional (E-Bike)"
+                          className="w-44 px-2 py-0.5 text-[11px] font-mono font-semibold bg-slate-50 dark:bg-navy-900 border border-slate-200 dark:border-slate-700 rounded text-orange-600 dark:text-orange-400 placeholder-slate-400 focus:outline-none focus:border-orange-500"
+                        />
+                        <datalist id={`chassis-list-${item.id}`}>
+                          {rowChassisOptions.map((ch) => (
+                            <option key={ch} value={ch} />
+                          ))}
+                        </datalist>
+                      </div>
+                    </td>
                     <td className="py-3 px-2 text-center text-slate-500 font-mono">{item.hsnCode || '8711'}</td>
                     <td className="py-3 px-2 text-right">
                       <input
@@ -873,7 +1011,8 @@ export const PosPage: React.FC = () => {
                       </button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

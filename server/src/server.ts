@@ -1,6 +1,7 @@
 import app from './app';
 import { ENV } from './config/env';
 import prisma, { isUsingPostgres } from './config/prisma';
+import { ensureToysCategory } from './controllers/category.controller';
 import { SyncService } from './services/sync.service';
 
 const PORT = ENV.PORT || 5000;
@@ -12,6 +13,10 @@ const server = app.listen(PORT, () => {
   console.log(`📦 Database: ${isUsingPostgres ? 'Neon PostgreSQL (Cloud Mode)' : 'SQLite (Offline Mode)'}`);
   console.log(`🔗 Health Check: http://localhost:${PORT}/api/health`);
   console.log(`=======================================================`);
+
+  ensureToysCategory().catch((err: any) => {
+    console.error('Failed to ensure default TOYS category:', err?.message || err);
+  });
 
   // Start background auto-synchronization worker
   if (ENV.AUTO_SYNC_ENABLED) {

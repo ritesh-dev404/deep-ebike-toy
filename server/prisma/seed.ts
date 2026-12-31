@@ -136,6 +136,7 @@ async function main() {
     { name: 'Regular Toys', code: 'REG-TOY', description: 'Board games, building blocks, and plushies' },
     { name: 'Accessories', code: 'ACCESSORY', description: 'Helmets, safety gear, LED lights, locks, and covers' },
     { name: 'Spare Parts', code: 'SPARE-PART', description: 'Lithium batteries, BLDC controllers, throttles, and tyres' },
+    { name: 'TOYS', code: 'TOYS', description: 'Toys and games' },
   ];
 
   const categoryMap = new Map<string, string>();

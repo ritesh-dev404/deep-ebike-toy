@@ -2,8 +2,45 @@ import { Request, Response } from 'express';
 import prisma from '../config/prisma';
 import { logAudit } from '../services/audit.service';
 
+let toysCategoryEnsured = false;
+
+/**
+ * Ensures the TOYS category exists in both Neon PostgreSQL and local SQLite
+ * without modifying or overwriting any existing categories.
+ */
+export async function ensureToysCategory(): Promise<void> {
+  if (toysCategoryEnsured) return;
+
+  const existing = await prisma.category.findFirst({
+    where: {
+      OR: [{ name: 'TOYS' }, { code: 'TOYS' }],
+    },
+  });
+
+  if (!existing) {
+    try {
+      await prisma.category.create({
+        data: {
+          name: 'TOYS',
+          code: 'TOYS',
+          description: 'Toys and games',
+          isActive: true,
+        },
+      });
+    } catch (error: any) {
+      if (error?.code !== 'P2002') {
+        throw error;
+      }
+    }
+  }
+
+  toysCategoryEnsured = true;
+}
+
 export const getAllCategories = async (req: Request, res: Response) => {
   try {
+    await ensureToysCategory();
+
     const categories = await prisma.category.findMany({
       include: {
         _count: {

@@ -180,7 +180,8 @@ export const PosPage: React.FC = () => {
         (p) =>
           p.name.toLowerCase().includes(value.toLowerCase()) ||
           p.productCode.toLowerCase().includes(value.toLowerCase()) ||
-          p.barcode?.toLowerCase().includes(value.toLowerCase())
+          p.barcode?.toLowerCase().includes(value.toLowerCase()) ||
+          p.category?.name?.toLowerCase().includes(value.toLowerCase())
       );
       setFilteredSuggestions(matches.slice(0, 5));
       setShowSuggestions(true);

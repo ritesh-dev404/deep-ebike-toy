@@ -319,7 +319,8 @@ export const ProductsPage: React.FC = () => {
       p.name.toLowerCase().includes(q) ||
       p.productCode.toLowerCase().includes(q) ||
       p.barcode?.toLowerCase().includes(q) ||
-      p.brand?.toLowerCase().includes(q)
+      p.brand?.toLowerCase().includes(q) ||
+      p.category?.name?.toLowerCase().includes(q)
     );
   });
 

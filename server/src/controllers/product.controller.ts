@@ -18,6 +18,7 @@ export const getAllProducts = async (req: Request, res: Response) => {
         { barcode: { contains: q } },
         { brand: { contains: q } },
         { modelNumber: { contains: q } },
+        { category: { name: { contains: q } } },
       ];
     }
 

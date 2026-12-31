@@ -100,6 +100,19 @@ export interface SaleItem {
   product?: Product;
 }
 
+export interface EmiDetails {
+  financeCompany: string;
+  customerName?: string;
+  customerPhone?: string;
+  downPayment: number;
+  remainingAmount: number;
+  tenureMonths: number;
+  monthlyEmi: number;
+  referenceNumber?: string;
+  emiStartDate?: string;
+  interestOrFee?: number;
+}
+
 export interface Sale {
   id: string;
   invoiceNumber: string;
@@ -113,12 +126,13 @@ export interface Sale {
   taxAmount: number;
   discountAmount: number;
   grandTotal: number;
-  paymentMethod: 'CASH' | 'UPI' | 'CARD' | 'OTHER' | 'SPLIT';
+  paymentMethod: 'CASH' | 'UPI' | 'CARD' | 'BANK_TRANSFER' | 'EMI' | 'OTHER' | 'SPLIT';
   paymentStatus: string;
   amountReceived: number;
   changeAmount: number;
   status: 'COMPLETED' | 'CANCELLED';
   notes?: string;
+  emiDetails?: EmiDetails | null;
   createdById: string;
   createdBy?: { fullName: string; username: string };
   isSynced: boolean;

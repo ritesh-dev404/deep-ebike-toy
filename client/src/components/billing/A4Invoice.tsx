@@ -1,6 +1,7 @@
 import React from 'react';
 import { Sale } from '../../types';
 import { numberToIndianWords } from '../../utils/numberToWords';
+import { getSaleEmiDetails } from '../../utils/emi';
 import {
   TOP_BANNER_BASE64 as TOP_BANNER_IMG,
   BOTTOM_BANNER_BASE64 as BOTTOM_BANNER_IMG,
@@ -50,6 +51,7 @@ export const A4Invoice: React.FC<A4InvoiceProps> = ({ sale }) => {
   const taxableAmount = sale.subtotal ? Math.max(0, sale.subtotal - totalDiscount) : Math.max(0, grandTotal - taxAmount);
   const subtotal = sale.subtotal || (taxableAmount + totalDiscount);
   const isInterState = Boolean(sale.notes?.includes('[INTER_STATE]') || (sale as any).isInterState);
+  const emiDetails = sale.paymentMethod === 'EMI' ? getSaleEmiDetails(sale) : null;
 
   // Compute average or dominant CGST/SGST percentage
   const avgGst =
@@ -190,6 +192,53 @@ export const A4Invoice: React.FC<A4InvoiceProps> = ({ sale }) => {
                 </div>
               </div>
             </div>
+
+            {emiDetails && (
+              <div className="mt-1.5 pt-1.5 border-t border-slate-200 grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-0.5 text-[9px] text-slate-700">
+                <div>
+                  <span className="font-semibold">Payment Method:</span>{' '}
+                  <span className="font-bold text-[#082C50]">EMI</span>
+                </div>
+                <div>
+                  <span className="font-semibold">Finance Company:</span>{' '}
+                  <span className="font-bold text-slate-900">{emiDetails.financeCompany}</span>
+                </div>
+                <div>
+                  <span className="font-semibold">Down Payment:</span>{' '}
+                  <span className="font-bold text-slate-900">₹ {formatInr(emiDetails.downPayment)}</span>
+                </div>
+                <div>
+                  <span className="font-semibold">Remaining EMI Amount:</span>{' '}
+                  <span className="font-bold text-slate-900">₹ {formatInr(emiDetails.remainingAmount)}</span>
+                </div>
+                <div>
+                  <span className="font-semibold">EMI Duration:</span>{' '}
+                  <span className="font-bold text-slate-900">{emiDetails.tenureMonths} Months</span>
+                </div>
+                <div>
+                  <span className="font-semibold">Monthly EMI Amount:</span>{' '}
+                  <span className="font-bold text-[#082C50]">₹ {formatInr(emiDetails.monthlyEmi)}</span>
+                </div>
+                {emiDetails.referenceNumber && (
+                  <div>
+                    <span className="font-semibold">Ref. Number:</span>{' '}
+                    <span className="font-mono font-semibold text-slate-900">{emiDetails.referenceNumber}</span>
+                  </div>
+                )}
+                {emiDetails.emiStartDate && (
+                  <div>
+                    <span className="font-semibold">EMI Start Date:</span>{' '}
+                    <span className="font-semibold text-slate-900">{emiDetails.emiStartDate}</span>
+                  </div>
+                )}
+                {emiDetails.interestOrFee !== undefined && emiDetails.interestOrFee > 0 && (
+                  <div>
+                    <span className="font-semibold">Interest / Proc. Fee (Separate):</span>{' '}
+                    <span className="font-bold text-slate-900">₹ {formatInr(emiDetails.interestOrFee)}</span>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* 4. CUSTOMER DETAILS BOX */}

@@ -1,6 +1,7 @@
 import PDFDocument from 'pdfkit';
 import { Response } from 'express';
 import { numberToIndianWords } from '../utils/numberToWords';
+import { EmiDetails, parseEmiFromNotes } from '../utils/emi';
 
 export interface InvoiceData {
   invoiceNumber: string;
@@ -30,6 +31,7 @@ export interface InvoiceData {
   changeAmount: number;
   cashierName: string;
   notes?: string | null;
+  emiDetails?: EmiDetails | null;
   isInterState?: boolean;
 }
 
@@ -123,8 +125,12 @@ export class PdfService {
       .text('ELECTRIC VEHICLES   |   TOYS & GIFTS   |   SPARE PARTS   |   ACCESSORIES', 25, 96, { align: 'center', width: 545 });
 
     // 3. Invoice Meta Box
+    const emi = data.paymentMethod === 'EMI' ? (data.emiDetails || parseEmiFromNotes(data.notes)) : null;
+    const hasEmiExtraMeta = Boolean(emi && (emi.referenceNumber || emi.emiStartDate || (emi.interestOrFee && emi.interestOrFee > 0)));
+    const emiExtraH = emi ? (hasEmiExtraMeta ? 36 : 26) : 0;
+
     const metaY = 113;
-    doc.rect(25, metaY, 545, 42).fill(lightBg).strokeColor(borderColor).stroke();
+    doc.rect(25, metaY, 545, 42 + emiExtraH).fill(lightBg).strokeColor(borderColor).stroke();
 
     const formattedDate = new Date(data.saleDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
     const formattedTime = new Date(data.saleDate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
@@ -147,8 +153,42 @@ export class PdfService {
     doc.text(`Payment Mode   : ${data.paymentMethod}`, 310, metaY + 18);
     doc.text(`Sales Executive: ${data.cashierName}`, 310, metaY + 29);
 
+    if (emi) {
+      doc.moveTo(30, metaY + 41).lineTo(565, metaY + 41).lineWidth(0.5).strokeColor(borderColor).stroke();
+      doc.font('Helvetica').fontSize(7).fillColor('#334155');
+      doc.text(`Finance Company: ${emi.financeCompany}`, 35, metaY + 45, { width: 255 });
+      doc.text(
+        `Down Payment: ₹ ${emi.downPayment.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+        35,
+        metaY + 55
+      );
+      doc.text(
+        `Remaining EMI: ₹ ${emi.remainingAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+        165,
+        metaY + 55
+      );
+
+      doc.text(`EMI Duration: ${emi.tenureMonths} Months`, 310, metaY + 45);
+      doc.font('Helvetica-Bold').fillColor(navyColor).text(
+        `Monthly EMI: ₹ ${emi.monthlyEmi.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+        310,
+        metaY + 55
+      );
+      doc.font('Helvetica').fillColor('#334155');
+
+      if (hasEmiExtraMeta) {
+        const extraParts: string[] = [];
+        if (emi.referenceNumber) extraParts.push(`Ref No: ${emi.referenceNumber}`);
+        if (emi.emiStartDate) extraParts.push(`Start Date: ${emi.emiStartDate}`);
+        if (emi.interestOrFee && emi.interestOrFee > 0) {
+          extraParts.push(`Interest/Fee (Separate): ₹ ${emi.interestOrFee.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`);
+        }
+        doc.fontSize(6.5).fillColor('#475569').text(extraParts.join('   |   '), 35, metaY + 66, { width: 525 });
+      }
+    }
+
     // 4. Customer Details Box
-    const custY = 160;
+    const custY = 160 + emiExtraH;
     doc.rect(25, custY, 545, 16).fill(navyColor);
     doc.fillColor('#FFFFFF').fontSize(8).font('Helvetica-Bold').text('Customer Details', 35, custY + 4);
 
@@ -161,7 +201,7 @@ export class PdfService {
     doc.text(`Address        : ${data.customerAddress || 'Morshi, Amravati, Maharashtra - 444905'}`, 35, custY + 43, { width: 520 });
 
     // 5. Products Table Header
-    const tableTop = 220;
+    const tableTop = 220 + emiExtraH;
     drawTableHeader(tableTop);
 
     let currentY = tableTop + 24;

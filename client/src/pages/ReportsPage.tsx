@@ -196,6 +196,8 @@ export const ReportsPage: React.FC = () => {
             <option value="CASH">Cash</option>
             <option value="UPI">UPI / QR</option>
             <option value="CARD">Card</option>
+            <option value="BANK_TRANSFER">Bank Transfer</option>
+            <option value="EMI">EMI</option>
             <option value="OTHER">Other</option>
           </select>
         </div>

@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import prisma from '../config/prisma';
+import { EmiDetails, parseEmiFromNotes, serializeEmiNotesTag } from '../utils/emi';
 
 export interface CreateSaleItemInput {
   productId?: string;
@@ -23,8 +24,9 @@ export interface CreateSaleInput {
   customerAddress?: string;
   items: CreateSaleItemInput[];
   discountAmount?: number;
-  paymentMethod: 'CASH' | 'UPI' | 'CARD' | 'OTHER' | 'SPLIT';
+  paymentMethod: 'CASH' | 'UPI' | 'CARD' | 'BANK_TRANSFER' | 'EMI' | 'OTHER' | 'SPLIT';
   amountReceived?: number;
+  emiDetails?: EmiDetails;
   notes?: string;
   createdById: string;
   pricingMode?: 'EXCLUSIVE' | 'INCLUSIVE';
@@ -92,6 +94,7 @@ function computeBillingRequestHash(input: CreateSaleInput): string {
       input.amountReceived !== undefined && input.amountReceived !== null
         ? Number(input.amountReceived)
         : null,
+    emiDetails: input.emiDetails || null,
     notes: input.notes?.trim() || null,
     pricingMode: input.pricingMode || 'EXCLUSIVE',
     isInterState: Boolean(input.isInterState),
@@ -225,7 +228,9 @@ export class BillingService {
       );
     }
 
-    return existingSale;
+    return existingSale
+      ? { ...existingSale, emiDetails: parseEmiFromNotes(existingSale.notes) }
+      : null;
   }
 
   /**
@@ -374,9 +379,14 @@ export class BillingService {
       }
 
       // 1. Optional Customer Upsert / Lookup (1-2 queries max)
+      const effectiveCustomerName =
+        input.customerName?.trim() || input.emiDetails?.customerName?.trim() || '';
+      const effectiveCustomerPhone =
+        input.customerPhone?.trim() || input.emiDetails?.customerPhone?.trim() || '';
+
       let customerId = input.customerId;
-      if (!customerId && input.customerPhone?.trim()) {
-        const phone = input.customerPhone.trim();
+      if (!customerId && effectiveCustomerPhone) {
+        const phone = effectiveCustomerPhone;
         const existingCust = await tx.customer.findUnique({ where: { phone } });
         if (existingCust) {
           customerId = existingCust.id;
@@ -389,7 +399,7 @@ export class BillingService {
         } else {
           const newCust = await tx.customer.create({
             data: {
-              name: input.customerName?.trim() || 'Retail Customer',
+              name: effectiveCustomerName || 'Retail Customer',
               phone,
               address: input.customerAddress?.trim() || null,
             },
@@ -723,11 +733,66 @@ export class BillingService {
 
       const overallDiscount = input.discountAmount || 0;
       const grandTotal = Math.round((calculatedSubtotal + calculatedTax - overallDiscount) * 100) / 100;
-      const amountRcvd = input.amountReceived !== undefined ? input.amountReceived : grandTotal;
-      const changeAmount = Math.max(0, amountRcvd - grandTotal);
+
+      let normalizedEmi: EmiDetails | null = null;
+      if (input.paymentMethod === 'EMI') {
+        const rawEmi = input.emiDetails;
+        if (!rawEmi || !rawEmi.financeCompany || !rawEmi.financeCompany.trim()) {
+          throw new Error('Finance Company / Bank Name is required for EMI payment.');
+        }
+
+        const downPayment = Math.round((parseFloat(String(rawEmi.downPayment ?? 0)) || 0) * 100) / 100;
+        if (downPayment < 0 || downPayment > grandTotal) {
+          throw new Error('EMI Down Payment must be between ₹0 and Grand Total.');
+        }
+
+        const tenureMonths = Math.floor(Number(rawEmi.tenureMonths));
+        if (!Number.isFinite(tenureMonths) || tenureMonths < 1) {
+          throw new Error('EMI Duration (Months) must be at least 1 month.');
+        }
+
+        const remainingAmount = Math.max(0, Math.round((grandTotal - downPayment) * 100) / 100);
+        const defaultMonthlyEmi = Math.round((remainingAmount / tenureMonths) * 100) / 100;
+        const parsedManualMonthly =
+          rawEmi.monthlyEmi !== undefined && rawEmi.monthlyEmi !== null && !isNaN(Number(rawEmi.monthlyEmi))
+            ? Math.round(Number(rawEmi.monthlyEmi) * 100) / 100
+            : defaultMonthlyEmi;
+
+        if (parsedManualMonthly < 0) {
+          throw new Error('Monthly EMI Amount cannot be negative.');
+        }
+
+        const interestOrFee =
+          rawEmi.interestOrFee !== undefined && rawEmi.interestOrFee !== null && !isNaN(Number(rawEmi.interestOrFee))
+            ? Math.max(0, Math.round(Number(rawEmi.interestOrFee) * 100) / 100)
+            : 0;
+
+        normalizedEmi = {
+          financeCompany: rawEmi.financeCompany.trim(),
+          customerName: (rawEmi.customerName || effectiveCustomerName || undefined)?.trim(),
+          customerPhone: (rawEmi.customerPhone || effectiveCustomerPhone || undefined)?.trim(),
+          downPayment,
+          remainingAmount,
+          tenureMonths,
+          monthlyEmi: parsedManualMonthly,
+          referenceNumber: rawEmi.referenceNumber?.trim() || undefined,
+          emiStartDate: rawEmi.emiStartDate?.trim() || new Date().toISOString().slice(0, 10),
+          ...(interestOrFee > 0 ? { interestOrFee } : {}),
+        };
+      }
+
+      const amountRcvd =
+        normalizedEmi !== null
+          ? input.amountReceived !== undefined
+            ? input.amountReceived
+            : normalizedEmi.downPayment
+          : input.amountReceived !== undefined
+            ? input.amountReceived
+            : grandTotal;
+      const changeAmount = normalizedEmi !== null ? 0 : Math.max(0, amountRcvd - grandTotal);
       const invoiceNumber = await BillingService.generateInvoiceNumber(tx);
 
-      // Determine notes with structured tax flags
+      // Determine notes with structured tax & EMI tags
       let notesCombined = input.notes ? input.notes.trim() : '';
       if (input.isInterState && !notesCombined.includes('[INTER_STATE]')) {
         notesCombined = notesCombined ? `${notesCombined} [INTER_STATE]` : '[INTER_STATE]';
@@ -736,14 +801,18 @@ export class BillingService {
       if (!notesCombined.includes('[GST_')) {
         notesCombined = notesCombined ? `${notesCombined} [GST_${modeTag}]` : `[GST_${modeTag}]`;
       }
+      if (normalizedEmi && !notesCombined.includes('[EMI_DATA]')) {
+        const emiTag = serializeEmiNotesTag(normalizedEmi);
+        notesCombined = notesCombined ? `${notesCombined} ${emiTag}` : emiTag;
+      }
 
       // 5. Create Sale Record + SaleItems + Payment in one atomic nested write
       const sale = await tx.sale.create({
         data: {
           invoiceNumber,
           customerId,
-          customerName: input.customerName?.trim() || (customerId ? undefined : 'Walk-in Customer'),
-          customerPhone: input.customerPhone?.trim() || undefined,
+          customerName: effectiveCustomerName || (customerId ? undefined : 'Walk-in Customer'),
+          customerPhone: effectiveCustomerPhone || undefined,
           subtotal: Math.round(calculatedSubtotal * 100) / 100,
           taxAmount: Math.round(calculatedTax * 100) / 100,
           discountAmount: overallDiscount,
@@ -763,8 +832,10 @@ export class BillingService {
             create: [
               {
                 referenceType: 'SALE',
-                amount: grandTotal,
+                amount: normalizedEmi ? normalizedEmi.downPayment : grandTotal,
                 paymentMethod: input.paymentMethod || 'CASH',
+                transactionRef: normalizedEmi?.referenceNumber || null,
+                notes: normalizedEmi ? serializeEmiNotesTag(normalizedEmi) : null,
                 createdById: input.createdById,
               },
             ],
@@ -844,6 +915,8 @@ export class BillingService {
             grandTotal: sale.grandTotal,
             saleDate: sale.saleDate,
             itemsCount: preparedItems.length,
+            paymentMethod: sale.paymentMethod,
+            ...(normalizedEmi ? { emiDetails: normalizedEmi } : {}),
           }),
           status: 'PENDING',
         },
@@ -864,7 +937,10 @@ export class BillingService {
         });
       }
 
-      return sale;
+      return {
+        ...sale,
+        emiDetails: normalizedEmi ?? parseEmiFromNotes(sale.notes),
+      };
     }, TRANSACTION_OPTIONS);
   }
 

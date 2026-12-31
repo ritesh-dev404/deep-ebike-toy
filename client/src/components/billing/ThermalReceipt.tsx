@@ -1,11 +1,13 @@
 import React from 'react';
 import { Sale } from '../../types';
+import { getSaleEmiDetails } from '../../utils/emi';
 
 interface ThermalReceiptProps {
   sale: Sale;
 }
 
 export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ sale }) => {
+  const emiDetails = sale.paymentMethod === 'EMI' ? getSaleEmiDetails(sale) : null;
   return (
     <div
       id="printable-receipt"
@@ -112,6 +114,52 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ sale }) => {
           <span>Change Returned:</span>
           <span>₹ {sale.changeAmount.toFixed(2)}</span>
         </div>
+        {emiDetails && (
+          <div className="pt-1.5 mt-1 border-t border-dashed border-black space-y-0.5 text-[10px]">
+            <div className="flex justify-between font-bold">
+              <span>Payment Method:</span>
+              <span>EMI</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Finance Company:</span>
+              <span className="font-semibold text-right">{emiDetails.financeCompany}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Down Payment:</span>
+              <span>₹ {emiDetails.downPayment.toFixed(2)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Remaining EMI Amount:</span>
+              <span>₹ {emiDetails.remainingAmount.toFixed(2)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>EMI Duration:</span>
+              <span>{emiDetails.tenureMonths} Months</span>
+            </div>
+            <div className="flex justify-between font-bold">
+              <span>Monthly EMI Amount:</span>
+              <span>₹ {emiDetails.monthlyEmi.toFixed(2)}</span>
+            </div>
+            {emiDetails.referenceNumber && (
+              <div className="flex justify-between">
+                <span>Ref No:</span>
+                <span>{emiDetails.referenceNumber}</span>
+              </div>
+            )}
+            {emiDetails.emiStartDate && (
+              <div className="flex justify-between">
+                <span>Start Date:</span>
+                <span>{emiDetails.emiStartDate}</span>
+              </div>
+            )}
+            {emiDetails.interestOrFee !== undefined && emiDetails.interestOrFee > 0 && (
+              <div className="flex justify-between">
+                <span>Interest/Fee (Separate):</span>
+                <span>₹ {emiDetails.interestOrFee.toFixed(2)}</span>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Footer */}

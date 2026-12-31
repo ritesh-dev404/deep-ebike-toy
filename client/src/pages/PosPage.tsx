@@ -21,6 +21,8 @@ import {
   Percent,
   Layers,
   Globe2,
+  Landmark,
+  Calendar,
 } from 'lucide-react';
 
 interface BillItem {
@@ -67,8 +69,18 @@ export const PosPage: React.FC = () => {
   // Bill items list & checkout
   const [items, setItems] = useState<BillItem[]>([]);
   const [overallDiscountInput, setOverallDiscountInput] = useState<string>('');
-  const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'UPI' | 'CARD' | 'OTHER'>('CASH');
+  const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'UPI' | 'CARD' | 'BANK_TRANSFER' | 'EMI' | 'OTHER'>('CASH');
   const [amountReceived, setAmountReceived] = useState<string>('');
+
+  // EMI Payment Details state
+  const [emiFinanceCompany, setEmiFinanceCompany] = useState<string>('');
+  const [emiDownPaymentInput, setEmiDownPaymentInput] = useState<string>('0');
+  const [emiDurationInput, setEmiDurationInput] = useState<string>('10');
+  const [emiMonthlyInput, setEmiMonthlyInput] = useState<string>('');
+  const [isMonthlyEmiManual, setIsMonthlyEmiManual] = useState<boolean>(false);
+  const [emiRefNumber, setEmiRefNumber] = useState<string>('');
+  const [emiStartDate, setEmiStartDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [emiInterestFeeInput, setEmiInterestFeeInput] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -104,6 +116,13 @@ export const PosPage: React.FC = () => {
     paymentMethod,
     amountReceived,
     supplyType,
+    emiFinanceCompany,
+    emiDownPaymentInput,
+    emiDurationInput,
+    emiMonthlyInput,
+    emiRefNumber,
+    emiStartDate,
+    emiInterestFeeInput,
   ]);
 
   const fetchProducts = async () => {
@@ -392,6 +411,14 @@ export const PosPage: React.FC = () => {
     setOverallDiscountInput('');
     setGstAmountInput('0');
     setChassisNumberInput('');
+    setEmiFinanceCompany('');
+    setEmiDownPaymentInput('0');
+    setEmiDurationInput('10');
+    setEmiMonthlyInput('');
+    setIsMonthlyEmiManual(false);
+    setEmiRefNumber('');
+    setEmiStartDate(new Date().toISOString().slice(0, 10));
+    setEmiInterestFeeInput('');
     setError(null);
     setBillIdempotencyKey(createBillIdempotencyKey());
   };
@@ -411,6 +438,22 @@ export const PosPage: React.FC = () => {
 
   const receivedNum = parseFloat(amountReceived) || grandTotal;
   const changeDue = Math.max(0, receivedNum - grandTotal);
+
+  // EMI Calculations (Remaining = Final Price - Down Payment; Monthly = Remaining / Duration)
+  const parsedDownPayment = Math.max(0, Math.round((parseFloat(emiDownPaymentInput) || 0) * 100) / 100);
+  const emiRemainingAmount = Math.max(0, Math.round((grandTotal - parsedDownPayment) * 100) / 100);
+  const parsedEmiDuration = Math.max(1, Math.floor(parseFloat(emiDurationInput) || 1));
+  const calculatedMonthlyEmi = Math.round((emiRemainingAmount / parsedEmiDuration) * 100) / 100;
+  const effectiveMonthlyEmi =
+    isMonthlyEmiManual && emiMonthlyInput !== ''
+      ? Math.max(0, Math.round((parseFloat(emiMonthlyInput) || 0) * 100) / 100)
+      : calculatedMonthlyEmi;
+
+  useEffect(() => {
+    if (!isMonthlyEmiManual) {
+      setEmiMonthlyInput(calculatedMonthlyEmi > 0 ? String(calculatedMonthlyEmi) : '0');
+    }
+  }, [calculatedMonthlyEmi, isMonthlyEmiManual]);
 
   // Live input preview calculations
   const parsedPrice = parseFloat(priceInput) || 0;
@@ -441,22 +484,65 @@ export const PosPage: React.FC = () => {
       }
     }
 
+    if (paymentMethod === 'EMI') {
+      if (!emiFinanceCompany.trim()) {
+        setError('Please enter Finance Company / Bank Name for EMI payment.');
+        return;
+      }
+      if (!customerName.trim()) {
+        setError('Please enter Customer Name for EMI payment.');
+        return;
+      }
+      if (!customerPhone.trim()) {
+        setError('Please enter Customer Mobile Number for EMI payment.');
+        return;
+      }
+      if (parsedDownPayment < 0 || parsedDownPayment > grandTotal) {
+        setError('EMI Down Payment cannot be negative or greater than the Grand Total.');
+        return;
+      }
+      const rawMonths = parseFloat(emiDurationInput);
+      if (!Number.isFinite(rawMonths) || rawMonths < 1) {
+        setError('EMI Duration (Months) must be at least 1.');
+        return;
+      }
+    }
+
     isSubmittingRef.current = true;
     setIsSubmitting(true);
     setError(null);
     setSuccessMessage(null);
 
     try {
+      const parsedInterestFee = parseFloat(emiInterestFeeInput);
       const payload = {
         idempotencyKey: billIdempotencyKey,
         customerName: customerName.trim() || undefined,
         customerPhone: customerPhone.trim() || undefined,
         customerAddress: customerAddress.trim() || undefined,
         paymentMethod,
-        amountReceived: receivedNum,
+        amountReceived: paymentMethod === 'EMI' ? parsedDownPayment : receivedNum,
         discountAmount: overallDiscount,
         pricingMode: 'EXCLUSIVE',
         isInterState,
+        ...(paymentMethod === 'EMI'
+          ? {
+              emiDetails: {
+                financeCompany: emiFinanceCompany.trim(),
+                customerName: customerName.trim(),
+                customerPhone: customerPhone.trim(),
+                downPayment: parsedDownPayment,
+                remainingAmount: emiRemainingAmount,
+                tenureMonths: parsedEmiDuration,
+                monthlyEmi: effectiveMonthlyEmi,
+                referenceNumber: emiRefNumber.trim() || undefined,
+                emiStartDate: emiStartDate || undefined,
+                ...(Number.isFinite(parsedInterestFee) && parsedInterestFee > 0
+                  ? { interestOrFee: Math.round(parsedInterestFee * 100) / 100 }
+                  : {}),
+              },
+            }
+          : {}),
         items: items.map((i) => {
           const itemChassis = parseChassisNumbers(i.chassisNumber);
           return {
@@ -1054,11 +1140,13 @@ export const PosPage: React.FC = () => {
               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
                 Select Payment Method:
               </p>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
                 {[
                   { id: 'CASH', label: 'Cash', icon: Banknote },
                   { id: 'UPI', label: 'UPI / QR', icon: QrCode },
                   { id: 'CARD', label: 'Card', icon: CreditCard },
+                  { id: 'BANK_TRANSFER', label: 'Bank Transfer', icon: Landmark },
+                  { id: 'EMI', label: 'EMI', icon: Calendar },
                   { id: 'OTHER', label: 'Other', icon: Tag },
                 ].map((m) => {
                   const Icon = m.icon;
@@ -1075,32 +1163,201 @@ export const PosPage: React.FC = () => {
                       }`}
                     >
                       <Icon className="w-4 h-4" />
-                      <span className="text-xs">{m.label}</span>
+                      <span className="text-[11px] leading-tight text-center">{m.label}</span>
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            {/* Received & Change */}
-            <div className="grid grid-cols-2 gap-3 pt-2">
-              <div>
-                <label className="text-[10px] font-bold text-slate-400 uppercase">Received (₹)</label>
-                <input
-                  type="number"
-                  value={amountReceived}
-                  onChange={(e) => setAmountReceived(e.target.value)}
-                  placeholder={grandTotal ? grandTotal.toFixed(2) : '0.00'}
-                  className="w-full mt-1 px-3 py-2 text-xs font-bold bg-slate-50 dark:bg-navy-900 border rounded-xl"
-                />
-              </div>
-              <div>
-                <label className="text-[10px] font-bold text-slate-400 uppercase">Change Due (₹)</label>
-                <div className="mt-1 px-3 py-2 text-xs font-bold bg-slate-100 dark:bg-navy-900 rounded-xl text-emerald-600 dark:text-emerald-400">
-                  ₹ {changeDue.toFixed(2)}
+            {paymentMethod === 'EMI' ? (
+              <div className="p-4 bg-slate-50 dark:bg-navy-900 rounded-xl border border-orange-200 dark:border-orange-800/60 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider">
+                    EMI Finance & Installment Details
+                  </span>
+                  <span className="text-[10px] font-semibold text-slate-500">
+                    No automatic interest • Zero GST change
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                      Finance Company / Bank <span className="text-orange-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={emiFinanceCompany}
+                      onChange={(e) => setEmiFinanceCompany(e.target.value)}
+                      placeholder="e.g. Bajaj Finserv / HDFC"
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-navy-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                      Customer Name <span className="text-orange-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={customerName}
+                      onChange={(e) => setCustomerName(e.target.value)}
+                      placeholder="Full Name"
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-navy-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                      Customer Mobile <span className="text-orange-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={customerPhone}
+                      onChange={(e) => setCustomerPhone(e.target.value)}
+                      placeholder="Mobile Number"
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-navy-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                      Down Payment (₹)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      max={grandTotal}
+                      value={emiDownPaymentInput}
+                      onChange={(e) => {
+                        setEmiDownPaymentInput(e.target.value);
+                        setIsMonthlyEmiManual(false);
+                      }}
+                      placeholder="e.g. 10000"
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-navy-800 border border-slate-200 dark:border-slate-700 rounded-lg font-mono font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                      Remaining EMI (₹)
+                    </label>
+                    <div className="px-3 py-2 text-xs font-mono font-black bg-slate-100 dark:bg-navy-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white">
+                      ₹ {emiRemainingAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                      Duration (Months)
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={emiDurationInput}
+                      onChange={(e) => {
+                        setEmiDurationInput(e.target.value);
+                        setIsMonthlyEmiManual(false);
+                      }}
+                      placeholder="e.g. 10"
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-navy-800 border border-slate-200 dark:border-slate-700 rounded-lg font-mono font-bold"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[10px] font-bold text-slate-500 uppercase">
+                        Monthly EMI (₹)
+                      </label>
+                      {isMonthlyEmiManual && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsMonthlyEmiManual(false);
+                            setEmiMonthlyInput(String(calculatedMonthlyEmi));
+                          }}
+                          className="text-[9px] font-bold text-orange-600 hover:underline"
+                        >
+                          Auto
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={emiMonthlyInput}
+                      onChange={(e) => {
+                        setIsMonthlyEmiManual(true);
+                        setEmiMonthlyInput(e.target.value);
+                      }}
+                      placeholder={String(calculatedMonthlyEmi)}
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-navy-800 border border-slate-200 dark:border-slate-700 rounded-lg font-mono font-black text-orange-600 dark:text-orange-400"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                      Transaction / Ref No.
+                    </label>
+                    <input
+                      type="text"
+                      value={emiRefNumber}
+                      onChange={(e) => setEmiRefNumber(e.target.value)}
+                      placeholder="Loan / Ref Number"
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-navy-800 border border-slate-200 dark:border-slate-700 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                      EMI Start Date
+                    </label>
+                    <input
+                      type="date"
+                      value={emiStartDate}
+                      onChange={(e) => setEmiStartDate(e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-navy-800 border border-slate-200 dark:border-slate-700 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                      Interest / Proc. Fee (₹, Separate)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={emiInterestFeeInput}
+                      onChange={(e) => setEmiInterestFeeInput(e.target.value)}
+                      placeholder="Optional (not added to bill)"
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-navy-800 border border-slate-200 dark:border-slate-700 rounded-lg font-mono"
+                    />
+                  </div>
                 </div>
               </div>
-            </div>
+            ) : (
+              /* Received & Change */
+              <div className="grid grid-cols-2 gap-3 pt-2">
+                <div>
+                  <label className="text-[10px] font-bold text-slate-400 uppercase">Received (₹)</label>
+                  <input
+                    type="number"
+                    value={amountReceived}
+                    onChange={(e) => setAmountReceived(e.target.value)}
+                    placeholder={grandTotal ? grandTotal.toFixed(2) : '0.00'}
+                    className="w-full mt-1 px-3 py-2 text-xs font-bold bg-slate-50 dark:bg-navy-900 border rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-slate-400 uppercase">Change Due (₹)</label>
+                  <div className="mt-1 px-3 py-2 text-xs font-bold bg-slate-100 dark:bg-navy-900 rounded-xl text-emerald-600 dark:text-emerald-400">
+                    ₹ {changeDue.toFixed(2)}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Right Column: GST Breakdown & Big Generate Button */}

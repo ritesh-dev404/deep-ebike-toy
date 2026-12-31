@@ -3,6 +3,7 @@ import prisma from '../config/prisma';
 import { BillingService, IdempotencyConflictError } from '../services/billing.service';
 import { PdfService } from '../services/pdf.service';
 import { logAudit } from '../services/audit.service';
+import { parseEmiFromNotes } from '../utils/emi';
 
 export const createBill = async (req: Request, res: Response) => {
   try {
@@ -15,6 +16,7 @@ export const createBill = async (req: Request, res: Response) => {
       discountAmount,
       paymentMethod,
       amountReceived,
+      emiDetails,
       notes,
       pricingMode,
       isInterState,
@@ -46,6 +48,7 @@ export const createBill = async (req: Request, res: Response) => {
       discountAmount: discountAmount ? parseFloat(discountAmount) : 0,
       paymentMethod,
       amountReceived: amountReceived !== undefined && amountReceived !== '' ? parseFloat(amountReceived) : undefined,
+      emiDetails,
       notes,
       pricingMode,
       isInterState: !!isInterState,
@@ -143,7 +146,12 @@ export const getAllBills = async (req: Request, res: Response) => {
       take: 200,
     });
 
-    return res.json({ success: true, data: sales });
+    const enrichedSales = sales.map((s) => ({
+      ...s,
+      emiDetails: parseEmiFromNotes(s.notes),
+    }));
+
+    return res.json({ success: true, data: enrichedSales });
   } catch (error: any) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -172,7 +180,13 @@ export const getBillById = async (req: Request, res: Response) => {
       return res.status(404).json({ success: false, message: 'Invoice not found' });
     }
 
-    return res.json({ success: true, data: sale });
+    return res.json({
+      success: true,
+      data: {
+        ...sale,
+        emiDetails: parseEmiFromNotes(sale.notes),
+      },
+    });
   } catch (error: any) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -259,6 +273,7 @@ export const printInvoicePdf = async (req: Request, res: Response) => {
       changeAmount: sale.changeAmount,
       cashierName: sale.createdBy.fullName,
       notes: sale.notes,
+      emiDetails: parseEmiFromNotes(sale.notes),
       isInterState: !!sale.notes?.includes('[INTER_STATE]'),
     };
 
